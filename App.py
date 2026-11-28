@@ -680,7 +680,7 @@ BBM_PRICE_RULES_SPBU = {
 
 BBM_PRICE_RULES_ECERAN = {
     "Pertalite":     {"default": 15000, "min": 13000, "max": 20000},
-    "Pertamax":      {"default": 20000, "min": 19000, "max": 25000},
+    "Pertamax":      {"default": 20000, "min": 19000, "max": 30000},
     "Bio Solar":     {"default": 18000, "min": 15000, "max": 28000},
     "Dexlite":       {"default": 29000, "min": 29000, "max": 30000},
     "Pertamina Dex": {"default": 25000, "min": 20000, "max": 30000},
