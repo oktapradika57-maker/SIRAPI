@@ -37,32 +37,44 @@ except Exception:
 st.set_page_config(page_title="SiRAPI NOP PLK & PBU Dashboard", page_icon="🦺", layout="wide", initial_sidebar_state="collapsed")
 
 # =================================================================
-# 🎨 TEMA TAMPILAN SiRAPI (lembar gambar teknik: petak halus, panel bergaris tegas, aksen sinyal cyan)
+# 🎨 TEMA TAMPILAN SiRAPI "TITANIUM" (logam sikat, visor karbon, LED oranye plasma; hanya CSS, tanpa animasi berat)
 # =================================================================
 st.markdown("""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap');
 
     :root {
-        --canvas: #EDF2F8;
+        --canvas: #E3E7EC;
         --surface: #FFFFFF;
-        --line: #C8D4E3;
-        --line-soft: #E1E8F1;
-        --ink: #0A1A2F;
-        --muted: #52627A;
-        --brand: #0A5BD3;
-        --brand-dark: #084BB0;
-        --brand-soft: #E6F0FF;
-        --sig: #00A3C4;
-        --sig-soft: rgba(0, 163, 196, 0.20);
+        --panel: linear-gradient(180deg, #FBFCFD, #EEF1F5);
+        --line: #C3CBD5;
+        --line-soft: #D8DEE5;
+        --field-line: #BCC5D0;
+        --ink: #10151C;
+        --muted: #566170;
+        --carbon: #10151C;
+        --carbon-hi: #27303C;
+        --plasma: #FF5A1F;
+        --plasma-ink: #C2410C;
+        --plasma-soft: rgba(255, 90, 31, 0.20);
+        --brand: #1D5BFF;
+        --brand-dark: #1747CC;
+        --brand-soft: #E8EEFF;
         --ok: #0F8F63;
-        --plk: #0A5BD3;
-        --pbu: #D92D3A;
-        --r-ctl: 6px;
-        --r-card: 8px;
-        --font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-        --font-num: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-        --grid-img: linear-gradient(rgba(10, 91, 211, 0.055) 1px, transparent 1px), linear-gradient(90deg, rgba(10, 91, 211, 0.055) 1px, transparent 1px);
+        --plk: #1D5BFF;
+        --pbu: #D93A1E;
+        --r-ctl: 12px;
+        --r-btn: 14px;
+        --r-card: 18px;
+        --font-head: 'Sora', 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --font-ui: 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --font-num: 'Sora', 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --tex: linear-gradient(90deg, rgba(255, 255, 255, 0.24) 1px, rgba(20, 30, 45, 0.03) 1px);
+        --sh-flat: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.08);
+        --sh-panel: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.06), 0 10px 22px -14px rgba(16, 21, 28, 0.30);
+        --sh-btn-dark: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 12px -8px rgba(16, 21, 28, 0.70);
+        --sh-btn-light: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.10);
+        --sh-inset: inset 0 2px 3px rgba(16, 21, 28, 0.08);
         color-scheme: light;
     }
 
@@ -76,7 +88,7 @@ st.markdown("""
         height: 0 !important; width: 0 !important; margin: 0 !important; padding: 0 !important;
     }
 
-    /* 2. Kanvas lembar gambar teknik: petak halus 24px, font teknik */
+    /* 2. Kanvas logam sikat. Tekstur dibuat dari ubin 3px (murah digambar, tidak ikut bergeser saat gulir) */
     html, body, .stApp, .main {
         background-color: var(--canvas) !important;
         color: var(--ink) !important;
@@ -85,9 +97,9 @@ st.markdown("""
         -webkit-font-smoothing: antialiased;
     }
     .stApp {
-        background-image: var(--grid-img) !important;
-        background-size: 24px 24px !important;
-        background-position: -1px -1px !important;
+        background-image: var(--tex) !important;
+        background-size: 3px 3px !important;
+        background-attachment: scroll !important;
     }
     [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main { background: transparent !important; }
     .main .block-container {
@@ -96,14 +108,13 @@ st.markdown("""
     }
     hr { margin: 26px 0 !important; border: 0 !important; border-top: 1px solid var(--line) !important; }
 
-    /* Gulir halus + scrollbar tipis */
-    html, [data-testid="stMain"], section.main { scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: #B3C2D6 transparent; }
+    html, [data-testid="stMain"], section.main { scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: #AAB4C1 transparent; }
     button, [role="button"], [role="tab"], summary, label, a, select, input[type="checkbox"], input[type="radio"] {
         touch-action: manipulation; -webkit-tap-highlight-color: transparent;
     }
 
     /* Sidebar */
-    section[data-testid="stSidebar"] { background-color: var(--surface) !important; border-right: 1px solid var(--line) !important; }
+    section[data-testid="stSidebar"] { background: linear-gradient(180deg, #F4F6F8, #E9EDF1) !important; border-right: 1px solid var(--line) !important; }
 
     /* 3. Teks selalu gelap & terbaca (aman walau HP memakai mode gelap) */
     p, label, h1, h2, h3, h4, h5, h6, li,
@@ -115,13 +126,13 @@ st.markdown("""
         font-weight: 600 !important; font-size: 0.88rem !important;
     }
 
-    /* 4. Kolom isian: bingkai tegas, cincin sinyal cyan saat aktif */
+    /* 4. Kolom isian: cekung (inset), cincin oranye plasma saat aktif */
     div[data-baseweb="input"], div[data-baseweb="textarea"],
     div[data-baseweb="base-input"]:not(div[data-baseweb="input"] *):not(div[data-baseweb="textarea"] *) {
-        background-color: var(--surface) !important;
-        border: 1px solid var(--line) !important;
+        background-color: #F8F9FB !important;
+        border: 1px solid var(--field-line) !important;
         border-radius: var(--r-ctl) !important;
-        box-shadow: none !important;
+        box-shadow: var(--sh-inset) !important;
         transition: border-color .12s ease, box-shadow .12s ease;
     }
     div[data-baseweb="input"] div[data-baseweb="base-input"],
@@ -130,27 +141,27 @@ st.markdown("""
     }
     div[data-baseweb="input"]:focus-within, div[data-baseweb="textarea"]:focus-within,
     div[data-baseweb="select"] > div:focus-within {
-        border-color: var(--brand) !important; box-shadow: 0 0 0 3px var(--sig-soft) !important;
+        border-color: var(--plasma) !important; box-shadow: var(--sh-inset), 0 0 0 3px var(--plasma-soft) !important;
     }
     div[data-baseweb="input"] input, div[data-baseweb="base-input"] input,
     div[data-baseweb="textarea"] textarea, .stTextInput input, .stNumberInput input,
     .stDateInput input, .stTextArea textarea {
         background-color: transparent !important;
         color: var(--ink) !important; -webkit-text-fill-color: var(--ink) !important;
-        caret-color: var(--brand) !important;
+        caret-color: var(--plasma) !important;
         font-weight: 500 !important; font-size: 0.95rem !important;
         font-variant-numeric: tabular-nums;
         padding: 10px 14px !important;
     }
     input:disabled, textarea:disabled {
-        background-color: #E9EEF5 !important; color: var(--ink) !important;
+        background-color: #E4E8ED !important; color: var(--ink) !important;
         -webkit-text-fill-color: var(--ink) !important; opacity: 1 !important; font-weight: 600 !important;
     }
     input::placeholder, textarea::placeholder {
-        color: #6B7A90 !important; -webkit-text-fill-color: #6B7A90 !important; opacity: 1 !important;
+        color: #657182 !important; -webkit-text-fill-color: #657182 !important; opacity: 1 !important;
     }
     div[data-testid="stNumberInput"] button, div[data-baseweb="input"] button {
-        background-color: #F2F6FB !important; color: var(--ink) !important;
+        background-color: #EEF1F5 !important; color: var(--ink) !important;
     }
     div[data-testid="stNumberInput"] button svg, div[data-baseweb="input"] button svg {
         fill: var(--ink) !important; color: var(--ink) !important;
@@ -158,9 +169,10 @@ st.markdown("""
 
     /* 5. Dropdown & multiselect */
     div[data-baseweb="select"] > div {
-        background-color: var(--surface) !important;
-        border: 1px solid var(--line) !important;
+        background-color: #F8F9FB !important;
+        border: 1px solid var(--field-line) !important;
         border-radius: var(--r-ctl) !important;
+        box-shadow: var(--sh-inset) !important;
         min-height: 44px !important;
         transition: border-color .12s ease, box-shadow .12s ease;
     }
@@ -169,23 +181,23 @@ st.markdown("""
     }
     div[data-baseweb="select"] svg { fill: var(--muted) !important; color: var(--muted) !important; }
     span[data-baseweb="tag"] {
-        background-color: var(--brand-soft) !important; border: 1px solid #B9D1F6 !important; border-radius: 4px !important;
+        background-color: #E8ECF1 !important; border: 1px solid var(--field-line) !important; border-radius: 8px !important;
     }
     span[data-baseweb="tag"] span {
-        color: var(--brand-dark) !important; -webkit-text-fill-color: var(--brand-dark) !important; font-weight: 600 !important;
+        color: var(--ink) !important; -webkit-text-fill-color: var(--ink) !important; font-weight: 600 !important;
     }
     div[data-baseweb="popover"], div[data-baseweb="popover"] > div, div[data-baseweb="menu"],
-    ul[role="listbox"], li[role="option"] { background-color: var(--surface) !important; color: var(--ink) !important; }
-    div[data-baseweb="popover"] > div { border: 1px solid var(--line) !important; border-radius: var(--r-ctl) !important; box-shadow: 0 10px 28px rgba(10, 26, 47, 0.14) !important; }
+    ul[role="listbox"], li[role="option"] { background-color: #FBFCFD !important; color: var(--ink) !important; }
+    div[data-baseweb="popover"] > div { border: 1px solid var(--line) !important; border-radius: var(--r-ctl) !important; box-shadow: 0 10px 24px -8px rgba(16, 21, 28, 0.30) !important; }
     li[role="option"] span, li[role="option"] div { color: var(--ink) !important; font-weight: 500 !important; }
-    li[role="option"]:hover, li[role="option"][aria-selected="true"] { background-color: var(--brand-soft) !important; }
+    li[role="option"]:hover, li[role="option"][aria-selected="true"] { background-color: #EEF1F5 !important; }
 
-    /* 6. Tombol: utama = biru penuh dengan tepi bawah tegas, sekunder = garis.
-          Ada respons tekan 1px supaya terasa "masuk" dan tidak perlu ditekan dua kali. */
+    /* 6. Tombol. Utama = karbon dengan LED oranye, sekunder = perak.
+          Respons tekan 1px supaya terasa "masuk" dan tidak perlu ditekan dua kali. */
     div[data-testid="stButton"] > button, div[data-testid="stFormSubmitButton"] > button,
     div[data-testid="stDownloadButton"] > button {
-        border-radius: var(--r-ctl) !important; min-height: 46px !important; padding: 10px 16px !important;
-        width: 100% !important; box-shadow: none !important; transform: none;
+        border-radius: var(--r-btn) !important; min-height: 46px !important; padding: 10px 16px !important;
+        width: 100% !important; transform: none;
         transition: background-color .12s ease, border-color .12s ease, transform .08s ease !important;
     }
     div[data-testid="stButton"] > button *, div[data-testid="stFormSubmitButton"] > button *,
@@ -194,184 +206,220 @@ st.markdown("""
     }
     div[data-testid="stButton"] > button:not(:disabled):active, div[data-testid="stFormSubmitButton"] > button:not(:disabled):active,
     div[data-testid="stDownloadButton"] > button:not(:disabled):active { transform: translateY(1px) !important; }
+
     div[data-testid="stButton"] > button[kind="primary"], div[data-testid="stFormSubmitButton"] > button {
-        background: var(--brand) !important; border: 1px solid var(--brand-dark) !important; color: #FFFFFF !important;
-        box-shadow: inset 0 -2px 0 rgba(4, 30, 80, 0.28) !important;
+        background: linear-gradient(180deg, var(--carbon-hi), var(--carbon)) !important; border: 1px solid #000000 !important; color: #FFFFFF !important;
+        box-shadow: var(--sh-btn-dark) !important;
     }
     div[data-testid="stButton"] > button[kind="primary"] *, div[data-testid="stFormSubmitButton"] > button * {
         color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;
     }
     div[data-testid="stButton"] > button[kind="primary"]:hover, div[data-testid="stFormSubmitButton"] > button:hover {
-        background: var(--brand-dark) !important; border-color: var(--brand-dark) !important;
+        background: linear-gradient(180deg, #323C4A, #1A212B) !important; border-color: #000000 !important;
     }
     div[data-testid="stButton"] > button[kind="primary"]:active, div[data-testid="stFormSubmitButton"] > button:active {
         box-shadow: none !important;
     }
+    /* LED oranye di tombol utama (hanya titik kecil, tanpa animasi) */
+    div[data-testid="stButton"] > button[kind="primary"]:not(:disabled), div[data-testid="stFormSubmitButton"] > button:not(:disabled) {
+        display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 10px;
+    }
+    div[data-testid="stButton"] > button[kind="primary"]:not(:disabled) > div, div[data-testid="stFormSubmitButton"] > button:not(:disabled) > div {
+        width: auto !important; flex: 0 1 auto !important;
+    }
+    div[data-testid="stButton"] > button[kind="primary"]:not(:disabled)::before, div[data-testid="stFormSubmitButton"] > button:not(:disabled)::before {
+        content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--plasma);
+        box-shadow: 0 0 0 2px rgba(255, 90, 31, 0.28), 0 0 8px var(--plasma);
+    }
+
     div[data-testid="stButton"] > button[kind="secondary"] {
-        background: var(--surface) !important; border: 1px solid var(--brand) !important; color: var(--brand) !important;
+        background: linear-gradient(180deg, #FFFFFF, #E9EDF1) !important; border: 1px solid var(--field-line) !important; color: var(--ink) !important;
+        box-shadow: var(--sh-btn-light) !important;
     }
     div[data-testid="stButton"] > button[kind="secondary"] * {
-        color: var(--brand) !important; -webkit-text-fill-color: var(--brand) !important;
+        color: var(--ink) !important; -webkit-text-fill-color: var(--ink) !important;
     }
-    div[data-testid="stButton"] > button[kind="secondary"]:hover { background: var(--brand-soft) !important; }
+    div[data-testid="stButton"] > button[kind="secondary"]:hover { background: linear-gradient(180deg, #FFFFFF, #DEE3E9) !important; }
     div[data-testid="stButton"] > button:disabled, div[data-testid="stFormSubmitButton"] > button:disabled {
-        background: #E6EBF2 !important; border: 1px solid var(--line) !important; color: #7A8798 !important; box-shadow: none !important;
+        background: #E1E5EA !important; border: 1px solid var(--line) !important; color: #6E7A89 !important; box-shadow: none !important;
     }
     div[data-testid="stButton"] > button:disabled *, div[data-testid="stFormSubmitButton"] > button:disabled * {
-        color: #7A8798 !important; -webkit-text-fill-color: #7A8798 !important;
+        color: #6E7A89 !important; -webkit-text-fill-color: #6E7A89 !important;
     }
     div[data-testid="stDownloadButton"] > button {
-        background: var(--ok) !important; border: 1px solid #0B7551 !important;
-        box-shadow: inset 0 -2px 0 rgba(2, 40, 28, 0.25) !important;
+        background: linear-gradient(180deg, #14A675, var(--ok)) !important; border: 1px solid #0B7551 !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -8px rgba(11, 117, 81, 0.80) !important;
     }
     div[data-testid="stDownloadButton"] > button * { color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; }
-    div[data-testid="stDownloadButton"] > button:hover { background: #0B7551 !important; }
+    div[data-testid="stDownloadButton"] > button:hover { background: linear-gradient(180deg, #0F9468, #0B7551) !important; }
 
     /* Tombol berbentuk tautan (WhatsApp, SiDATA). Kelas lama tetap dipakai di banyak halaman. */
     .btn-sidata-blue, .btn-sidata-red {
         display: block; width: 100%; text-align: center; color: #FFFFFF !important;
-        padding: 13px 18px; border-radius: var(--r-ctl); font-weight: 600; font-size: 0.92rem;
+        padding: 13px 18px; border-radius: var(--r-btn); font-weight: 600; font-size: 0.92rem;
         text-decoration: none !important; margin-top: 6px; box-sizing: border-box;
         transition: background-color .12s ease, transform .08s ease;
     }
     .btn-sidata-blue:active, .btn-sidata-red:active { transform: translateY(1px); }
-    .btn-sidata-blue { background: var(--brand); box-shadow: inset 0 -2px 0 rgba(4, 30, 80, 0.28); }
+    .btn-sidata-blue { background: linear-gradient(180deg, #3A74FF, var(--brand)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -8px rgba(29, 91, 255, 0.70); }
     .btn-sidata-blue:hover { background: var(--brand-dark); }
-    .btn-sidata-red { background: var(--pbu); box-shadow: inset 0 -2px 0 rgba(80, 6, 14, 0.28); }
-    .btn-sidata-red:hover { background: #B8232F; }
+    .btn-sidata-red { background: linear-gradient(180deg, #E8523A, var(--pbu)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -8px rgba(217, 58, 30, 0.70); }
+    .btn-sidata-red:hover { background: #B8301A; }
 
     /* 7. Upload, expander, tab, tabel */
     section[data-testid="stFileUploaderDropzone"] {
-        background-color: var(--surface) !important; border: 1.5px dashed #9FB0C6 !important; border-radius: var(--r-card) !important;
+        background-color: #F4F6F8 !important; border: 1.5px dashed #98A4B3 !important; border-radius: var(--r-card) !important;
         transition: border-color .12s ease, background-color .12s ease;
     }
-    section[data-testid="stFileUploaderDropzone"]:hover { border-color: var(--brand) !important; background-color: var(--brand-soft) !important; }
+    section[data-testid="stFileUploaderDropzone"]:hover { border-color: var(--plasma) !important; background-color: #FFF5F0 !important; }
     section[data-testid="stFileUploaderDropzone"] * { color: var(--ink) !important; }
     section[data-testid="stFileUploaderDropzone"] button {
-        background-color: #F2F6FB !important; border: 1px solid var(--line) !important; color: var(--ink) !important;
+        background: linear-gradient(180deg, #FFFFFF, #E9EDF1) !important; border: 1px solid var(--field-line) !important; color: var(--ink) !important;
+        border-radius: var(--r-btn) !important;
     }
     div[data-testid="stExpander"] {
-        background-color: var(--surface) !important; border: 1px solid var(--line) !important;
-        border-radius: var(--r-card) !important; box-shadow: none !important;
+        background: var(--panel) !important; border: 1px solid var(--line) !important;
+        border-radius: var(--r-card) !important; box-shadow: var(--sh-flat) !important;
     }
-    div[data-testid="stExpander"] summary { transition: background-color .12s ease; }
-    div[data-testid="stExpander"] summary:hover { background-color: var(--brand-soft); }
+    div[data-testid="stExpander"] summary { transition: background-color .12s ease; border-radius: var(--r-card); }
+    div[data-testid="stExpander"] summary:hover { background-color: rgba(16, 21, 28, 0.04); }
     div[data-testid="stExpander"] summary p, div[data-testid="stExpander"] summary span {
         color: var(--ink) !important; font-weight: 600 !important;
     }
-    .stTabs [data-baseweb="tab-list"] { gap: 2px; background: transparent !important; border-bottom: 1px solid var(--line); }
+    .stTabs [data-baseweb="tab-list"] { gap: 4px; background: transparent !important; border-bottom: 1px solid var(--line); }
     .stTabs [data-baseweb="tab"] {
-        background: transparent !important; border-radius: 6px 6px 0 0 !important;
+        background: transparent !important; border-radius: 10px 10px 0 0 !important;
         padding: 10px 16px !important; font-weight: 600 !important; transition: background-color .12s ease;
     }
-    .stTabs [data-baseweb="tab"]:hover { background: var(--brand-soft) !important; }
+    .stTabs [data-baseweb="tab"]:hover { background: rgba(16, 21, 28, 0.05) !important; }
     .stTabs [data-baseweb="tab"] * { color: var(--muted) !important; }
-    .stTabs [aria-selected="true"] * { color: var(--brand) !important; }
-    .stTabs [data-baseweb="tab-highlight"] { background-color: var(--brand) !important; height: 3px !important; }
+    .stTabs [aria-selected="true"] * { color: var(--ink) !important; }
+    .stTabs [data-baseweb="tab-highlight"] { background-color: var(--plasma) !important; height: 3px !important; border-radius: 2px; }
     .stTabs [data-baseweb="tab-border"] { display: none !important; }
     /* Streamlit versi baru (struktur react-aria): kolom isian, dropdown, dan tab tampil sama seperti versi lama */
     div[data-testid="stTextInputRootElement"], div[data-testid="stTextAreaRootElement"], div[data-testid="stNumberInputContainer"],
     div[data-testid="stDateInputField"],
     div[data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"], div[data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"] {
-        background-color: var(--surface) !important; border: 1px solid var(--line) !important;
-        border-radius: var(--r-ctl) !important; box-shadow: none !important;
+        background-color: #F8F9FB !important; border: 1px solid var(--field-line) !important;
+        border-radius: var(--r-ctl) !important; box-shadow: var(--sh-inset) !important;
         transition: border-color .12s ease, box-shadow .12s ease;
     }
     div[data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"], div[data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"] { min-height: 44px; }
     div[data-testid="stTextInputRootElement"]:focus-within, div[data-testid="stTextAreaRootElement"]:focus-within,
     div[data-testid="stNumberInputContainer"]:focus-within, div[data-testid="stDateInputField"]:focus-within,
     div[data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"]:focus-within, div[data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"]:focus-within {
-        border-color: var(--brand) !important; box-shadow: 0 0 0 3px var(--sig-soft) !important;
+        border-color: var(--plasma) !important; box-shadow: var(--sh-inset), 0 0 0 3px var(--plasma-soft) !important;
     }
     div[data-testid="stMultiSelect"] [data-tag] {
-        background-color: var(--brand-soft) !important; border: 1px solid #B9D1F6 !important; border-radius: 4px !important;
+        background-color: #E8ECF1 !important; border: 1px solid var(--field-line) !important; border-radius: 8px !important;
     }
     div[data-testid="stMultiSelect"] [data-tag], div[data-testid="stMultiSelect"] [data-tag] span, div[data-testid="stMultiSelect"] [data-tag] button {
-        color: var(--brand-dark) !important; font-weight: 600 !important;
+        color: var(--ink) !important; font-weight: 600 !important;
     }
-    [data-testid="stTab"] { border-radius: 6px 6px 0 0 !important; transition: background-color .12s ease; }
-    [data-testid="stTab"]:hover { background: var(--brand-soft) !important; }
+    [data-testid="stTab"] { border-radius: 10px 10px 0 0 !important; transition: background-color .12s ease; }
+    [data-testid="stTab"]:hover { background: rgba(16, 21, 28, 0.05) !important; }
     [data-testid="stTab"] p { color: var(--muted) !important; font-weight: 600 !important; }
-    [data-testid="stTab"][aria-selected="true"] p { color: var(--brand) !important; }
-    .react-aria-SelectionIndicator { background-color: var(--brand) !important; }
-    div[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: var(--r-ctl); }
+    [data-testid="stTab"][aria-selected="true"] p { color: var(--ink) !important; }
+    .react-aria-SelectionIndicator { background-color: var(--plasma) !important; border-radius: 2px; }
+    div[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
     div[data-testid="stMetric"] {
-        background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--brand);
-        border-radius: var(--r-ctl); padding: 10px 14px;
+        background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 10px 14px; box-shadow: var(--sh-flat);
     }
     div[data-testid="stMetricValue"] { font-family: var(--font-num) !important; font-variant-numeric: tabular-nums; }
 
     /* Pesan status (info / sukses / peringatan / error) */
     div[data-testid="stAlert"] { border-radius: var(--r-ctl) !important; }
 
-    /* 8. Respons proses: garis scan tipis di atas layar selama aplikasi bekerja.
+    /* 8. Respons proses: garis scan oranye di atas layar selama aplikasi bekerja.
           Muncul setelah 0,3 detik (proses cepat tidak berkedip), jadi petugas tahu
-          tombol sudah terproses dan tidak menekan berulang-ulang. */
+          tombol sudah terproses dan tidak menekan berulang-ulang.
+          Yang bergerak hanya transform (digambar GPU), jadi tidak membebani HP. */
     .stApp[data-test-script-state="running"]::before {
         content: ""; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 999999; pointer-events: none;
-        background: linear-gradient(90deg, transparent, var(--sig) 35%, var(--brand) 65%, transparent) no-repeat;
-        background-size: 38% 100%; background-position: -40% 0; opacity: 0;
+        background: rgba(255, 90, 31, 0.18); opacity: 0;
+        animation: sr-run-in .01s linear .3s forwards;
+    }
+    .stApp[data-test-script-state="running"]::after {
+        content: ""; position: fixed; top: 0; left: 0; width: 38%; height: 3px; z-index: 1000000; pointer-events: none;
+        background: linear-gradient(90deg, transparent, var(--plasma) 40%, #FFB08F 60%, transparent);
+        opacity: 0; transform: translateX(-100%); will-change: transform;
         animation: sr-run-in .01s linear .3s forwards, sr-run-slide 1.05s ease-in-out infinite;
     }
     @keyframes sr-run-in { to { opacity: 1; } }
-    @keyframes sr-run-slide { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+    @keyframes sr-run-slide { from { transform: translateX(-100%); } to { transform: translateX(263%); } }
     div[data-stale="true"], [data-stale="true"] { opacity: 0.82 !important; transition: none !important; }
-    *:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    *:focus-visible { outline: 2px solid var(--plasma); outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
-        .stApp[data-test-script-state="running"]::before { opacity: 1; background-size: 100% 100%; background-position: 0 0; }
+        .stApp[data-test-script-state="running"]::before { opacity: 1; }
+        .stApp[data-test-script-state="running"]::after { opacity: 1; width: 100%; transform: none; will-change: auto; }
     }
 
-    /* 9. Beranda: bilah judul ala title block gambar teknik */
+    /* 9. Beranda: visor karbon dengan lensa dan garis scan oranye (statis, tanpa animasi) */
     .hub-head {
-        display: flex; align-items: center; gap: 18px; padding: 14px 18px; margin: 14px 0 4px 0;
-        background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: var(--r-card);
+        position: relative; overflow: hidden;
+        display: flex; align-items: center; gap: 18px; padding: 18px 22px 26px 22px; margin: 14px 0 4px 0;
+        background: linear-gradient(180deg, #1A212B, var(--carbon)); border-radius: 24px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 24px -16px rgba(16, 21, 28, 0.60);
+    }
+    .hub-head::after {
+        content: ""; position: absolute; left: 22px; right: 22px; bottom: 11px; height: 2px; border-radius: 1px; pointer-events: none;
+        background: linear-gradient(90deg, rgba(255, 90, 31, 0), var(--plasma) 30%, var(--plasma) 55%, rgba(255, 90, 31, 0));
+        box-shadow: 0 0 10px var(--plasma);
     }
     .hub-logo {
-        background: transparent; border: 0; border-right: 1px solid var(--line-soft); border-radius: 0;
-        padding: 2px 18px 2px 0; display: flex; align-items: center; flex: 0 0 auto;
+        background: #FFFFFF; border: 0; border-radius: 12px; box-shadow: inset 0 -2px 3px rgba(16, 21, 28, 0.10);
+        padding: 6px 12px; display: flex; align-items: center; flex: 0 0 auto;
     }
-    .hub-logo img { height: 34px; width: auto; display: block; }
-    .hub-title { font-size: 1.55rem; font-weight: 700; letter-spacing: 0.01em; color: var(--ink) !important; line-height: 1.2; margin: 0; }
+    .hub-logo img { height: 32px; width: auto; display: block; }
+    .hub-title { font-family: var(--font-head); font-size: 1.7rem; font-weight: 700; letter-spacing: 0.03em; color: #FFFFFF !important; line-height: 1.1; margin: 0; }
     .hub-title::after {
-        content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 10px;
-        background: var(--sig); box-shadow: 0 0 0 3px var(--sig-soft); vertical-align: middle;
-        animation: sr-led 2.6s ease-in-out infinite;
+        content: ""; display: inline-block; width: 20px; height: 20px; border-radius: 50%; margin-left: 12px; vertical-align: middle;
+        background:
+            radial-gradient(circle at 36% 32%, rgba(255, 255, 255, 0.95) 0 9%, transparent 10%),
+            radial-gradient(circle, var(--plasma) 0 34%, #1A212B 36% 60%, #566170 62% 70%, #3A4452 72% 100%);
+        box-shadow: 0 0 10px rgba(255, 90, 31, 0.55);
     }
-    @keyframes sr-led { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
-    .hub-sub { font-size: 0.92rem; color: var(--muted) !important; margin: 3px 0 0 0; line-height: 1.4; }
-    .hub-lead { font-size: 0.95rem; font-weight: 600; color: var(--ink) !important; margin: 22px 0 10px 0; }
+    .hub-sub { font-size: 0.92rem; color: #B4BECB !important; margin: 5px 0 0 0; line-height: 1.45; }
+    .hub-lead {
+        display: flex; align-items: center; gap: 10px;
+        font-family: var(--font-head); font-size: 0.98rem; font-weight: 600; color: var(--ink) !important; margin: 24px 0 12px 0;
+    }
+    .hub-lead::before {
+        content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--plasma); flex: 0 0 auto;
+        box-shadow: 0 0 0 2px rgba(255, 90, 31, 0.25), 0 0 8px var(--plasma);
+    }
 
-    /* Kartu area: tanda sudut seperti crop mark di lembar gambar */
+    /* Kartu area: panel perak dengan tab warna di tepi atas dan medali menara */
     .st-key-area_plk, .st-key-area_pbu {
         --c: var(--plk); position: relative;
-        background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--c);
-        border-radius: var(--r-card); padding: 18px 20px 16px 20px;
+        background: var(--panel); border: 1px solid var(--line);
+        border-radius: var(--r-card); padding: 26px 22px 18px 22px; box-shadow: var(--sh-panel);
     }
     .st-key-area_pbu { --c: var(--pbu); }
     .st-key-area_plk::before, .st-key-area_pbu::before {
-        content: ""; position: absolute; inset: 6px; pointer-events: none; opacity: 0.6;
-        background:
-            linear-gradient(var(--c), var(--c)) left top / 9px 1px no-repeat,
-            linear-gradient(var(--c), var(--c)) left top / 1px 9px no-repeat,
-            linear-gradient(var(--c), var(--c)) right top / 9px 1px no-repeat,
-            linear-gradient(var(--c), var(--c)) right top / 1px 9px no-repeat,
-            linear-gradient(var(--c), var(--c)) left bottom / 9px 1px no-repeat,
-            linear-gradient(var(--c), var(--c)) left bottom / 1px 9px no-repeat,
-            linear-gradient(var(--c), var(--c)) right bottom / 9px 1px no-repeat,
-            linear-gradient(var(--c), var(--c)) right bottom / 1px 9px no-repeat;
+        content: ""; position: absolute; top: -1px; left: 22px; width: 46px; height: 4px; pointer-events: none;
+        border-radius: 0 0 4px 4px; background: var(--c); box-shadow: 0 3px 10px -2px var(--c);
     }
-    .area-name { font-size: 1.2rem; font-weight: 700; color: var(--ink) !important; margin: 0; line-height: 1.3; }
-    .area-cluster { font-size: 0.9rem; color: var(--muted) !important; margin: 3px 0 0 0; line-height: 1.45; }
-    .area-meta { font-size: 0.85rem; color: var(--muted) !important; margin: 10px 0 14px 0; }
-    .area-meta b { color: var(--ink) !important; font-weight: 700; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+    .area-name { position: relative; padding-left: 60px; min-height: 24px; font-family: var(--font-head); font-size: 1.15rem; font-weight: 700; color: var(--ink) !important; margin: 0; line-height: 1.3; }
+    .area-name::before {
+        content: ""; position: absolute; left: 0; top: 0; width: 46px; height: 46px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='46' height='46' viewBox='0 0 46 46'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='80%25'%3E%3Cstop offset='0' stop-color='%23FFFFFF'/%3E%3Cstop offset='1' stop-color='%23DDE2E8'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='23' cy='23' r='22' fill='url(%23g)' stroke='%23BCC5D0'/%3E%3Cg transform='translate(10.5 10.5) scale(1.0833)' fill='none' stroke='%2310151C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 8 7.5 21M12 8l4.5 13M9.3 15h5.4M8.4 18h7.2M10.6 11.4h2.8'/%3E%3Ccircle cx='12' cy='6' r='1.3'/%3E%3Cpath d='M8.6 3.4a5 5 0 0 0 0 5.2M15.4 3.4a5 5 0 0 1 0 5.2'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    .area-cluster { padding-left: 60px; font-size: 0.9rem; color: var(--muted) !important; margin: 3px 0 0 0; line-height: 1.45; min-height: 20px; }
+    .area-meta { display: flex; align-items: baseline; gap: 8px; font-size: 0.88rem; color: var(--muted) !important; margin: 14px 0 14px 0; }
+    .area-meta b { color: var(--c) !important; font-weight: 700; font-family: var(--font-num); font-size: 1.9rem; line-height: 1; font-variant-numeric: tabular-nums; }
     .area-link {
-        display: inline-block; margin-top: 8px; font-size: 0.88rem; font-weight: 600;
-        color: var(--brand) !important; text-decoration: none !important;
+        display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 0.9rem; font-weight: 600;
+        color: var(--c) !important; text-decoration: none !important;
+    }
+    .area-link::after {
+        content: ""; width: 14px; height: 14px; background: currentColor;
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 17 17 7M8 7h9v9'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 17 17 7M8 7h9v9'/%3E%3C/svg%3E") center / contain no-repeat;
     }
     .area-link:hover { text-decoration: underline !important; }
     .hub-note { font-size: 0.86rem; color: var(--muted) !important; margin: 14px 0 0 0; line-height: 1.5; }
-    .hub-foot { text-align: center; color: #7A8798 !important; font-size: 0.78rem; margin-top: 36px; font-family: var(--font-num); }
+    .hub-foot { text-align: center; color: #6E7A89 !important; font-size: 0.78rem; margin-top: 36px; font-family: var(--font-num); }
 
     /* Bilah atas halaman dalam: penanda area dengan LED */
     .area-chip {
@@ -379,49 +427,55 @@ st.markdown("""
         font-size: 0.9rem; font-weight: 600; color: var(--ink) !important; white-space: nowrap;
     }
     .area-chip i {
-        width: 10px; height: 10px; border-radius: 50%; background: var(--plk); display: inline-block; flex: 0 0 auto;
-        box-shadow: 0 0 0 3px rgba(10, 91, 211, 0.16);
+        width: 9px; height: 9px; border-radius: 50%; background: var(--plk); display: inline-block; flex: 0 0 auto;
+        box-shadow: 0 0 0 3px rgba(29, 91, 255, 0.18), 0 0 8px rgba(29, 91, 255, 0.55);
     }
-    .area-chip.pbu i { background: var(--pbu); box-shadow: 0 0 0 3px rgba(217, 45, 58, 0.16); }
+    .area-chip.pbu i { background: var(--pbu); box-shadow: 0 0 0 3px rgba(217, 58, 30, 0.18), 0 0 8px rgba(217, 58, 30, 0.55); }
 
-    /* 10. Judul halaman & seksi */
+    /* 10. Judul halaman (visor karbon) & seksi */
     .header-card {
-        background: var(--surface) !important; padding: 14px 18px !important; margin: 6px 0 18px 0 !important;
-        border: 1px solid var(--line) !important; border-left: 4px solid var(--brand) !important; border-radius: var(--r-card) !important;
-        text-align: left !important; box-shadow: none !important;
+        position: relative; overflow: hidden;
+        background: linear-gradient(180deg, #1A212B, var(--carbon)) !important; padding: 16px 20px 24px 20px !important; margin: 6px 0 18px 0 !important;
+        border: 0 !important; border-radius: 22px !important;
+        text-align: left !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 12px 22px -16px rgba(16, 21, 28, 0.60) !important;
     }
-    .header-card h1, .header-card h2, .header-card h3 {
-        color: var(--ink) !important; font-weight: 700 !important; font-size: 1.4rem !important;
-        letter-spacing: 0.005em; margin: 0 0 4px 0 !important; text-align: left !important; text-shadow: none !important;
+    .header-card::after {
+        content: ""; position: absolute; left: 20px; right: 20px; bottom: 10px; height: 2px; border-radius: 1px; pointer-events: none;
+        background: linear-gradient(90deg, rgba(255, 90, 31, 0), var(--plasma) 30%, var(--plasma) 55%, rgba(255, 90, 31, 0));
+        box-shadow: 0 0 8px var(--plasma);
     }
-    .header-card p, .header-card span, .header-card div {
-        color: var(--muted) !important; font-size: 0.93rem !important; font-weight: 400 !important;
+    .stApp .header-card h1, .stApp .header-card h2, .stApp .header-card h3 {
+        color: #FFFFFF !important; font-family: var(--font-head) !important; font-weight: 700 !important; font-size: 1.35rem !important;
+        letter-spacing: 0.01em; margin: 0 0 4px 0 !important; text-align: left !important; text-shadow: none !important;
+    }
+    .stApp .header-card p, .stApp .header-card span, .stApp .header-card div {
+        color: #B4BECB !important; font-size: 0.92rem !important; font-weight: 400 !important;
         margin: 0 !important; text-align: left !important;
     }
-    .header-card h1 span, .header-card h2 span, .header-card h3 span { color: var(--ink) !important; font-size: inherit !important; font-weight: inherit !important; }
+    .stApp .header-card h1 span, .stApp .header-card h2 span, .stApp .header-card h3 span { color: #FFFFFF !important; font-size: inherit !important; font-weight: inherit !important; }
     .section-title {
-        position: relative; color: var(--ink) !important; font-size: 1.05rem !important; font-weight: 700 !important;
+        position: relative; color: var(--ink) !important; font-family: var(--font-head); font-size: 1.02rem !important; font-weight: 700 !important;
         margin: 26px 0 12px 0 !important; padding-bottom: 8px; border-bottom: 1px solid var(--line);
         display: block !important;
     }
-    .section-title::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 38px; height: 2px; background: var(--brand); }
+    .section-title::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 40px; height: 3px; border-radius: 2px; background: var(--plasma); }
     .metric-3d {
-        background: var(--surface) !important; padding: 14px 18px !important; border-radius: var(--r-ctl) !important;
-        text-align: left !important; box-shadow: none !important; border: 1px solid var(--line) !important;
-        border-left: 3px solid var(--brand) !important; margin-bottom: 14px !important;
+        background: var(--panel) !important; padding: 14px 18px !important; border-radius: var(--r-ctl) !important;
+        text-align: left !important; box-shadow: var(--sh-flat) !important; border: 1px solid var(--line);
+        margin-bottom: 14px !important;
     }
     .metric-title { font-size: 0.8rem !important; color: var(--muted) !important; font-weight: 600 !important; }
     .metric-value {
-        font-size: 1.5rem !important; font-weight: 600 !important; margin-top: 4px !important;
+        font-size: 1.5rem !important; font-weight: 700 !important; margin-top: 4px !important;
         color: var(--ink) !important; font-family: var(--font-num) !important; font-variant-numeric: tabular-nums;
     }
     /* Kelas lama yang masih dipakai halaman "Report Lapangan" */
     .sidata-area-card {
-        background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card);
+        background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--sh-panel);
         padding: 24px 22px; text-align: center;
         display: flex; flex-direction: column; justify-content: space-between; align-items: center;
     }
-    .sidata-card-heading { font-size: 1.25rem !important; font-weight: 700 !important; color: var(--ink) !important; margin: 6px 0 8px 0 !important; text-align: center !important; }
+    .sidata-card-heading { font-family: var(--font-head); font-size: 1.2rem !important; font-weight: 700 !important; color: var(--ink) !important; margin: 6px 0 8px 0 !important; text-align: center !important; }
     .sidata-card-desc { font-size: 0.92rem !important; color: var(--muted) !important; line-height: 1.6 !important; margin: 0 !important; text-align: center !important; }
 </style>
 """, unsafe_allow_html=True)
@@ -453,19 +507,21 @@ IS_HP = st.session_state.view_mode == "hp"
 
 _CSS_COMMON = """
 <style>
-    /* Tombol pilih tampilan (segmented) */
+    /* Tombol pilih tampilan (segmented, cekung dengan kepala karbon) */
     .st-key-view_switch { display:flex; justify-content:flex-end; padding:10px 0 2px 0; }
     .st-key-view_switch div[role="radiogroup"] {
-        display:inline-flex; gap:2px; background:#DCE5F0; padding:3px; border-radius:8px; border:1px solid var(--line);
+        display:inline-flex; gap:3px; background:#D3D9E0; padding:3px; border-radius:13px; border:1px solid var(--field-line);
+        box-shadow: inset 0 2px 3px rgba(16, 21, 28, 0.16);
     }
     .st-key-view_switch div[role="radiogroup"] label {
-        margin:0 !important; padding:6px 16px !important; border-radius:6px; cursor:pointer;
+        margin:0 !important; padding:6px 16px !important; border-radius:10px; cursor:pointer;
         transition: background-color .12s ease;
     }
     .st-key-view_switch div[role="radiogroup"] label > div:first-child { display:none !important; }
     .st-key-view_switch label[data-testid="stRadioOption"] > div > div:first-child:not([data-testid="stMarkdownContainer"]) { display:none !important; }
     .st-key-view_switch div[role="radiogroup"] label:has(input:checked) {
-        background:#FFFFFF; box-shadow:0 0 0 1px var(--line);
+        background: linear-gradient(180deg, var(--carbon-hi), var(--carbon));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
     }
     .st-key-view_switch div[role="radiogroup"] label p {
         font-size:.82rem !important; font-weight:700 !important; margin:0 !important;
@@ -497,25 +553,29 @@ _CSS_WEB = """
 _CSS_HP = """
 <style>
     /* ---------- Kanvas: satu kolom ala aplikasi HP ---------- */
-    .stApp { background-color:#DDE6F1 !important; background-image:none !important; }
+    .stApp { background-color:#CDD4DD !important; background-image:none !important; }
     [data-testid="stMainBlockContainer"], .stMainBlockContainer, .main .block-container {
         max-width: 480px !important;
         margin: 0 auto !important;
         padding: 0.4rem 0.85rem 5rem 0.85rem !important;
         background-color: var(--canvas);
-        background-image: var(--grid-img);
-        background-size: 24px 24px;
+        background-image: var(--tex);
+        background-size: 3px 3px;
     }
     @media (min-width: 700px) {   /* pratinjau di komputer: tampil seperti bingkai HP */
         [data-testid="stMainBlockContainer"], .stMainBlockContainer, .main .block-container {
             min-height: 100vh;
-            box-shadow: 0 0 0 1px #C8D4E3, 0 24px 60px rgba(10,26,47,.12);
+            box-shadow: 0 0 0 1px #B7C0CC, 0 24px 60px rgba(16,21,28,.16);
         }
     }
     .st-key-view_switch { justify-content:stretch; }
     .st-key-view_switch > div, .st-key-view_switch [data-testid="stRadio"] { width:100%; }
     .st-key-view_switch div[role="radiogroup"] { display:flex; width:100%; }
     .st-key-view_switch div[role="radiogroup"] label { flex:1; justify-content:center; padding:10px 0 !important; }
+    /* Streamlit versi baru membungkus tiap pilihan dalam div; bungkus ini juga harus melebar */
+    .st-key-view_switch div[role="radiogroup"] > div { flex:1 1 0; display:flex; min-width:0; }
+    .st-key-view_switch div[role="radiogroup"] > div > label { flex:1 1 auto; display:flex; justify-content:center; align-items:center; }
+    .st-key-view_switch div[role="radiogroup"] > div > label > div { justify-content:center; }
 
     /* ---------- Kolom: ditumpuk ke bawah (4 kolom -> 2x2) ---------- */
     div[data-testid="stHorizontalBlock"] {
@@ -545,26 +605,30 @@ _CSS_HP = """
     }
 
     /* ---------- Tipografi & kartu ---------- */
-    .hub-head { gap: 12px; padding: 12px 14px; }
+    .hub-head { gap: 12px; padding: 14px 16px 24px 16px; border-radius: 22px; }
     .hub-head > div:last-child { min-width: 0; }
-    .hub-logo { padding-right: 12px; }
-    .hub-logo img { height: 28px; }
-    .hub-title { font-size: 1.35rem; }
+    .hub-head::after { left: 16px; right: 16px; bottom: 10px; }
+    .hub-logo { padding: 5px 10px; }
+    .hub-logo img { height: 26px; }
+    .hub-title { font-size: 1.4rem; }
     .hub-sub { font-size: .84rem; }
+    .st-key-area_plk, .st-key-area_pbu { padding: 24px 16px 16px 16px; }
+    .st-key-area_plk::before, .st-key-area_pbu::before { left: 16px; }
     .sidata-logo-badge { width:170px; padding:14px 18px 12px 18px; margin-bottom:14px; }
     .sidata-logo-badge img { width:118px; }
     .sidata-top-wrapper { margin-bottom:18px; }
     .sidata-main-title { font-size:1.45rem !important; line-height:1.25 !important; }
     .sidata-main-sub { font-size:.86rem !important; line-height:1.45 !important; }
-    .sidata-area-card { min-height:0; padding:22px 16px 18px 16px; border-radius:10px; }
-    .sidata-card-heading { font-size:1.15rem !important; }
+    .sidata-area-card { min-height:0; padding:22px 16px 18px 16px; border-radius:16px; }
+    .sidata-card-heading { font-size:1.12rem !important; }
     .sidata-card-desc { font-size:.84rem !important; line-height:1.55 !important; }
-    .header-card { padding:12px 14px !important; border-radius:8px !important; margin-bottom:16px !important; }
-    .header-card h1, .header-card h2, .header-card h3 { font-size:1.2rem !important; }
-    .header-card p, .header-card span, .header-card div { font-size:.84rem !important; }
-    .section-title { font-size:1.05rem !important; margin:22px 0 10px 0 !important; }
+    .header-card { padding:14px 16px 22px 16px !important; border-radius:20px !important; margin-bottom:16px !important; }
+    .header-card::after { left: 16px; right: 16px; bottom: 9px; }
+    .stApp .header-card h1, .stApp .header-card h2, .stApp .header-card h3 { font-size:1.15rem !important; }
+    .stApp .header-card p, .stApp .header-card span, .stApp .header-card div { font-size:.84rem !important; }
+    .section-title { font-size:1.02rem !important; margin:22px 0 10px 0 !important; }
     .metric-3d { padding:14px 12px !important; margin-bottom:10px !important; }
-    .metric-value { font-size:1.45rem !important; }
+    .metric-value { font-size:1.4rem !important; }
     div[data-testid="stWidgetLabel"] p, div[data-testid="stWidgetLabel"] label { font-size:.88rem !important; }
     div[data-testid="stAlert"] { font-size:.88rem; }
 
@@ -584,13 +648,13 @@ _CSS_HP = """
     /* ---------- Tombol ---------- */
     div[data-testid="stButton"] > button, div[data-testid="stFormSubmitButton"] > button,
     div[data-testid="stDownloadButton"] > button {
-        min-height: 54px !important; border-radius: 8px !important; padding: 10px 12px !important;
+        min-height: 54px !important; border-radius: var(--r-btn) !important; padding: 10px 12px !important;
     }
     div[data-testid="stButton"] > button *, div[data-testid="stFormSubmitButton"] > button * {
         font-size: .9rem !important; line-height: 1.25 !important; white-space: normal !important;
     }
     .btn-sidata-blue, .btn-sidata-red {
-        padding: 16px 14px !important; font-size: .9rem !important; border-radius: 8px !important;
+        padding: 16px 14px !important; font-size: .9rem !important; border-radius: var(--r-btn) !important;
     }
 
     /* ---------- Tab, expander, upload ---------- */
@@ -609,7 +673,7 @@ st.markdown(_CSS_COMMON + (_CSS_HP if IS_HP else _CSS_WEB), unsafe_allow_html=Tr
 _CSS_POLISH = """
 <style>
     .st-key-view_switch div[role="radiogroup"] label p { font-size: .76rem !important; font-weight: 600 !important; color: var(--muted) !important; }
-    .st-key-view_switch div[role="radiogroup"] label:has(input:checked) p { color: var(--ink) !important; }
+    .st-key-view_switch div[role="radiogroup"] label:has(input:checked) p { color: #FFFFFF !important; }
     .area-chip { box-sizing: border-box; }
 </style>
 """
@@ -660,19 +724,19 @@ _CSS_WZ = """
     [data-testid="stMainBlockContainer"], .stMainBlockContainer, .main .block-container {
         padding-bottom: 7.5rem !important;
     }
-    /* Header langkah: penunjuk tahap ala panel instrumen */
-    .wz-head { background:#FFFFFF; border:1px solid var(--line); border-left:4px solid var(--brand); border-radius:8px;
-               padding:12px 14px; margin:2px 0 12px 0; }
-    .wz-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:9px; }
-    .wz-top span { font-family:var(--font-num); font-size:.72rem; font-weight:600; letter-spacing:.04em; color:#52627A; }
-    .wz-top b { font-size:1rem; color:#0A1A2F; }
-    .wz-bar { display:flex; gap:3px; }
-    .wz-bar i { flex:1; height:6px; border-radius:1px; background:#DCE5F0; }
-    .wz-bar i.done { background:var(--brand); }
-    .wz-bar i.cur { background:var(--sig); }
+    /* Header langkah: panel perak dengan progres pil (selesai = karbon, sekarang = oranye) */
+    .wz-head { background: var(--panel); border:1px solid var(--line); border-radius:18px; box-shadow: var(--sh-panel);
+               padding:13px 15px 15px 15px; margin:2px 0 12px 0; }
+    .wz-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:11px; }
+    .wz-top span { font-family:var(--font-ui); font-size:.74rem; font-weight:600; letter-spacing:.04em; color:#566170; }
+    .wz-top b { font-family:var(--font-head); font-size:1rem; color:#10151C; }
+    .wz-bar { display:flex; gap:4px; }
+    .wz-bar i { flex:1; height:7px; border-radius:4px; background:#CBD2DA; box-shadow: inset 0 1px 2px rgba(16,21,28,.18); }
+    .wz-bar i.done { background: linear-gradient(180deg, #27303C, #10151C); box-shadow:none; }
+    .wz-bar i.cur { background:#FF5A1F; box-shadow: 0 0 8px rgba(255,90,31,.60); }
 
     /* Ringkasan kelengkapan di langkah terakhir */
-    .wz-row { display:flex; gap:8px; padding:9px 11px; border-radius:6px; margin-bottom:6px;
+    .wz-row { display:flex; gap:8px; padding:9px 11px; border-radius:10px; margin-bottom:6px;
               font-size:.86rem; line-height:1.4; border-left:3px solid transparent; }
     .wz-row.ok   { background:#ECFDF5; color:#065F46; border-left-color:#10B981; }
     .wz-row.warn { background:#FFFBEB; color:#92400E; border-left-color:#F59E0B; }
@@ -682,8 +746,8 @@ _CSS_WZ = """
     .st-key-wz_nav {
         position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
         width: min(480px, 100vw); box-sizing: border-box; z-index: 900;
-        background: #FFFFFF;
-        border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(10,26,47,.08);
+        background: linear-gradient(180deg, #F4F6F8, #E3E7EC);
+        border-top: 1px solid var(--line); box-shadow: 0 -6px 14px -8px rgba(16,21,28,.30);
         padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 12px;
     }
     .st-key-wz_nav div[data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .5rem !important; }
@@ -3019,7 +3083,7 @@ if st.session_state.page == "🏠 Hub Menu Utama":
                     st.session_state.page = "📢 Info Update Server & WA"
                     st.rerun()
 
-    st.markdown("<div class='hub-foot'>Created by Okta Pradika<br>Engineering Operational Project Control - SiRAPI AI V7.3 Enterprise Edition</div>", unsafe_allow_html=True)# PAGE ADMIN: MASTER TIKET PM
+    st.markdown("<div class='hub-foot'>Created by Okta Pradika<br>KUT SYSTEM - SiRAPI AI V5 Enterprise Edition</div>", unsafe_allow_html=True)# PAGE ADMIN: MASTER TIKET PM
 # ==========================================
 # ==========================================
 # PAGE ADMIN: KONTROL, EDIT & HISTORI KM MOBIL / MOTOR & RH GENSET MBP
@@ -5862,18 +5926,20 @@ elif st.session_state.page == "📈 Live Monitoring":
     st.markdown("""
     <style>
         .lm-card {
-            background: #FFFFFF; border: 1px solid #C8D4E3; border-left: 3px solid #0A5BD3; border-radius: 8px;
+            background-color: #FFFFFF; border: 1px solid #C3CBD5; border-radius: 16px;
+            background-image: linear-gradient(#10151C, #10151C); background-size: 44px 3px; background-position: 16px 0; background-repeat: no-repeat;
+            box-shadow: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.08);
             padding: 14px 16px; margin: 12px 0 18px 0;
             content-visibility: auto; contain-intrinsic-size: auto 360px;
         }
         .lm-card-top {
             display: flex; justify-content: space-between; align-items: center;
             flex-wrap: wrap; gap: 8px; padding-bottom: 8px;
-            border-bottom: 1px solid #E1E8F1; margin-bottom: 8px;
+            border-bottom: 1px solid #D8DEE5; margin-bottom: 8px;
         }
         .lm-badge {
-            font-size: 0.78rem; font-weight: 700; padding: 3px 10px;
-            border-radius: 4px; border: 1px solid #C8D4E3; background: #F5F8FC;
+            font-size: 0.78rem; font-weight: 700; padding: 3px 11px;
+            border-radius: 999px; border: 1px solid #BCC5D0; background: linear-gradient(180deg, #FFFFFF, #EEF1F5);
         }
         .lm-meta {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -5884,7 +5950,7 @@ elif st.session_state.page == "📈 Live Monitoring":
         .lm-photo-strip {
             display: flex; flex-direction: row; flex-wrap: nowrap;
             gap: 10px; overflow-x: auto; padding: 6px 2px 10px 2px;
-            align-items: stretch; scrollbar-width: thin; scrollbar-color: #B3C2D6 transparent;
+            align-items: stretch; scrollbar-width: thin; scrollbar-color: #AAB4C1 transparent;
             -webkit-overflow-scrolling: touch;
         }
         .lm-photo-grid {
@@ -5892,7 +5958,7 @@ elif st.session_state.page == "📈 Live Monitoring":
         }
         .lm-photo-tile {
             flex: 0 0 215px; width: 215px;
-            background: #F5F8FC; border: 1px solid #C8D4E3; border-radius: 6px;
+            background: #F1F4F7; border: 1px solid #C3CBD5; border-radius: 12px;
             padding: 7px; display: flex; flex-direction: column; justify-content: space-between;
             box-sizing: border-box;
         }
@@ -5901,7 +5967,7 @@ elif st.session_state.page == "📈 Live Monitoring":
         }
         .lm-photo-frame {
             width: 100%; height: 195px; background: #FFFFFF;
-            border: 1px solid #E1E8F1; border-radius: 4px;
+            border: 1px solid #D8DEE5; border-radius: 8px;
             display: flex; align-items: center; justify-content: center;
             overflow: hidden;
         }
@@ -5912,26 +5978,26 @@ elif st.session_state.page == "📈 Live Monitoring":
             object-fit: contain; display: block;
         }
         .lm-photo-tag {
-            display: inline-block; font-size: 0.68rem; font-weight: 700;
-            padding: 2px 7px; border-radius: 3px; margin-bottom: 5px;
+            display: inline-block; align-self: flex-start; font-size: 0.68rem; font-weight: 700;
+            padding: 2px 8px; border-radius: 999px; margin-bottom: 5px;
             letter-spacing: 0.2px;
         }
         .lm-tag-tf  { background: #DCFCE7; color: #166534; }
         .lm-tag-pjb { background: #DBEAFE; color: #1E40AF; }
         .lm-tag-req { background: #FEF3C7; color: #92400E; }
         .lm-photo-cap {
-            font-size: 0.76rem; font-weight: 600; color: #0A1A2F;
+            font-size: 0.76rem; font-weight: 600; color: #10151C;
             margin-top: 6px; line-height: 1.25;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
         .lm-photo-zoom {
             display: block; text-align: center; margin-top: 5px;
-            font-size: 0.73rem; font-weight: 700; color: #0A5BD3 !important;
-            text-decoration: none !important; background: #E6F0FF;
-            border-radius: 4px; padding: 4px 6px;
+            font-size: 0.73rem; font-weight: 700; color: #10151C !important;
+            text-decoration: none !important; background: linear-gradient(180deg, #FFFFFF, #E9EDF1);
+            border: 1px solid #BCC5D0; border-radius: 8px; padding: 4px 6px;
             transition: background-color .12s ease;
         }
-        .lm-photo-zoom:hover { background: #D2E3FF; }
+        .lm-photo-zoom:hover { background: #DEE3E9; }
     </style>
     """, unsafe_allow_html=True)
 
