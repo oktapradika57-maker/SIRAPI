@@ -11,6 +11,7 @@ import os
 import tempfile
 import gc
 from urllib.parse import quote
+import html as _html
 from google.oauth2.service_account import Credentials
 from datetime import datetime, timedelta
 import time
@@ -30,525 +31,521 @@ try:
 except Exception:
     pytesseract = None
 
+# ==========================================================================
+# ⚙️ KONFIGURASI PRODUKSI (Railway) — tidak mengubah alur / konsep aplikasi
+# Rahasia (password admin, Cloudinary, Google) dibaca dari Environment Variables,
+# bukan lagi ditulis di kode. Lihat .env.example / PANDUAN-DEPLOY.md
+# ==========================================================================
+import logging, shutil, copy
+
+# Server cloud memakai UTC, lapangan memakai WIB: semua datetime.now() ikut WIB.
+# "WIB-7" = format POSIX (UTC+7), tidak butuh paket tzdata. Ubah lewat APP_TZ bila perlu.
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = os.environ.get("APP_TZ", "").strip() or "WIB-7"
+    try:
+        time.tzset()
+    except Exception:
+        pass
+
+_log = logging.getLogger("sirapi")
+if not _log.handlers:
+    _h = logging.StreamHandler()  # tampil di Railway > Deploy Logs
+    _h.setFormatter(logging.Formatter("[SIRAPI] %(levelname)s %(message)s"))
+    _log.addHandler(_h)
+    _log.setLevel(logging.INFO)
+    _log.propagate = False
+
+def _log_err(where, err):
+    """Catat error singkat ke Logs (tanpa data rahasia)."""
+    try:
+        _log.warning("%s -> %s: %s", where, type(err).__name__, str(err).replace("\n", " ")[:180])
+    except Exception:
+        pass
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Folder data yang bisa ditulis. Di Railway: pasang Volume (mis. /data) lalu isi DATA_DIR=/data
+DATA_DIR = (os.environ.get("DATA_DIR") or "").strip() or BASE_DIR
+
+def _data_file(name):
+    """Cari file master: DATA_DIR (volume) -> folder aplikasi -> folder kerja."""
+    for base in (DATA_DIR, BASE_DIR, os.getcwd()):
+        p = os.path.join(base, name)
+        if os.path.exists(p):
+            return p
+    return os.path.join(BASE_DIR, name)
+
+def _split_list(raw):
+    return [x.strip() for x in re.split(r"[,;\n]+", raw or "") if x.strip()]
+
+def _parse_cloudinary_url(u):
+    """cloudinary://API_KEY:API_SECRET@CLOUD_NAME -> dict (atau None)."""
+    try:
+        u = (u or "").strip()
+        if not u.startswith("cloudinary://"):
+            return None
+        rest = u[len("cloudinary://"):]
+        cred, _, cloud = rest.rpartition("@")
+        key, _, secret = cred.partition(":")
+        cloud = cloud.split("/")[0].split("?")[0]
+        if key and secret and cloud:
+            return {"cloud_name": cloud, "api_key": key, "api_secret": secret}
+    except Exception:
+        pass
+    return None
+
+AUTHORIZED_PASSWORDS = _split_list(os.environ.get("ADMIN_PASSWORDS", ""))
+NOMINAL_PASSWORD = (os.environ.get("NOMINAL_PASSWORD") or "").strip()
+CLOUDINARY_ACCOUNTS = [a for a in (
+    _parse_cloudinary_url(os.environ.get("CLOUDINARY_URL_1") or os.environ.get("CLOUDINARY_URL")),
+    _parse_cloudinary_url(os.environ.get("CLOUDINARY_URL_2")),
+) if a]
+
 # ==========================================
 # 0. KONFIGURASI HALAMAN (WAJIB BARIS PERTAMA!)
 # ==========================================
 st.set_page_config(page_title="SiRAPI NOP PLK & PBU Dashboard", page_icon="🦺", layout="wide", initial_sidebar_state="collapsed")
 
 # =================================================================
-# 🎨 SUNTIKAN UI/UX: PERSIS SiDATA (TANPA MENU BAR ATAS & LOGO PRESISI)
+# 🎨 TEMA TAMPILAN SiRAPI "TITANIUM" (logam sikat, visor karbon, LED oranye plasma; hanya CSS, tanpa animasi berat)
 # =================================================================
 st.markdown("""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap');
 
-    /* 1. HILANGKAN 100% MENU BAR ATAS, TOOLBAR, FOOTER & ANCHOR LINK */
-    #MainMenu,
-    footer,
-    header,
-    header[data-testid="stHeader"],
-    div[data-testid="stHeader"],
-    div[data-testid="stToolbar"],
-    div[data-testid="stDecoration"],
-    div[data-testid="stStatusWidget"],
-    [data-testid="collapsedControl"],
+    :root {
+        --canvas: #E3E7EC;
+        --surface: #FFFFFF;
+        --panel: linear-gradient(180deg, #FBFCFD, #EEF1F5);
+        --line: #C3CBD5;
+        --line-soft: #D8DEE5;
+        --field-line: #BCC5D0;
+        --ink: #10151C;
+        --muted: #566170;
+        --carbon: #10151C;
+        --carbon-hi: #27303C;
+        --plasma: #FF5A1F;
+        --plasma-ink: #C2410C;
+        --plasma-soft: rgba(255, 90, 31, 0.20);
+        --brand: #1D5BFF;
+        --brand-dark: #1747CC;
+        --brand-soft: #E8EEFF;
+        --ok: #0F8F63;
+        --plk: #1D5BFF;
+        --pbu: #D93A1E;
+        --r-ctl: 12px;
+        --r-btn: 14px;
+        --r-card: 18px;
+        --font-head: 'Sora', 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --font-ui: 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --font-num: 'Sora', 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --tex: linear-gradient(90deg, rgba(255, 255, 255, 0.24) 1px, rgba(20, 30, 45, 0.03) 1px);
+        --sh-flat: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.08);
+        --sh-panel: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.06), 0 10px 22px -14px rgba(16, 21, 28, 0.30);
+        --sh-btn-dark: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 12px -8px rgba(16, 21, 28, 0.70);
+        --sh-btn-light: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.10);
+        --sh-inset: inset 0 2px 3px rgba(16, 21, 28, 0.08);
+        color-scheme: light;
+    }
+
+    /* 1. Sembunyikan menu bar atas, toolbar, footer */
+    #MainMenu, footer, header,
+    header[data-testid="stHeader"], div[data-testid="stHeader"],
+    div[data-testid="stToolbar"], div[data-testid="stDecoration"],
+    div[data-testid="stStatusWidget"], [data-testid="collapsedControl"],
     [data-testid="stHeaderActionElements"] {
-        visibility: hidden !important;
-        display: none !important;
-        height: 0px !important;
-        width: 0px !important;
-        margin: 0 !important;
-        padding: 0 !important;
+        visibility: hidden !important; display: none !important;
+        height: 0 !important; width: 0 !important; margin: 0 !important; padding: 0 !important;
     }
 
-    /* 2. Latar Belakang Aplikasi & Font Global */
+    /* 2. Kanvas logam sikat. Tekstur dibuat dari ubin 3px (murah digambar, tidak ikut bergeser saat gulir) */
     html, body, .stApp, .main {
-        background-color: #F4F7FE !important;
-        color: #0F172A !important;
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+        background-color: var(--canvas) !important;
+        color: var(--ink) !important;
+        font-family: var(--font-ui) !important;
+        color-scheme: light;
+        -webkit-font-smoothing: antialiased;
     }
-
+    .stApp {
+        background-image: var(--tex) !important;
+        background-size: 3px 3px !important;
+        background-attachment: scroll !important;
+    }
+    [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main { background: transparent !important; }
     .main .block-container {
-        padding-top: 0rem !important;
-        padding-bottom: 3rem !important;
-        max-width: 1180px !important;
-        margin: 0 auto !important;
+        padding-top: 0 !important; padding-bottom: 3rem !important;
+        max-width: 1180px !important; margin: 0 auto !important;
+    }
+    hr { margin: 26px 0 !important; border: 0 !important; border-top: 1px solid var(--line) !important; }
+
+    html, [data-testid="stMain"], section.main { scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: #AAB4C1 transparent; }
+    button, [role="button"], [role="tab"], summary, label, a, select, input[type="checkbox"], input[type="radio"] {
+        touch-action: manipulation; -webkit-tap-highlight-color: transparent;
     }
 
-    /* 3. KUNCI PAKSA SEMUA TEKS & LABEL AGAR GELAP TAJAM DI ATAS BACKGROUND PUTIH */
+    /* Sidebar */
+    section[data-testid="stSidebar"] { background: linear-gradient(180deg, #F4F6F8, #E9EDF1) !important; border-right: 1px solid var(--line) !important; }
+
+    /* 3. Teks selalu gelap & terbaca (aman walau HP memakai mode gelap) */
     p, label, h1, h2, h3, h4, h5, h6, li,
-    div[data-testid="stMarkdownContainer"] p,
-    div[data-testid="stMarkdownContainer"] li,
-    div[data-testid="stWidgetLabel"] p,
-    div[data-testid="stWidgetLabel"] label,
-    div[data-testid="stWidgetLabel"] span,
-    div[data-testid="stCheckbox"] label span,
-    div[data-testid="stCheckbox"] p,
-    div[role="radiogroup"] label p,
-    div[role="radiogroup"] label span {
-        color: #0F172A !important;
+    div[data-testid="stMarkdownContainer"] p, div[data-testid="stMarkdownContainer"] li,
+    div[data-testid="stWidgetLabel"] p, div[data-testid="stWidgetLabel"] label, div[data-testid="stWidgetLabel"] span,
+    div[data-testid="stCheckbox"] label span, div[data-testid="stCheckbox"] p,
+    div[role="radiogroup"] label p, div[role="radiogroup"] label span { color: var(--ink) !important; }
+    div[data-testid="stWidgetLabel"] p, div[data-testid="stWidgetLabel"] label {
+        font-weight: 600 !important; font-size: 0.88rem !important;
     }
 
-    div[data-testid="stWidgetLabel"] p,
-    div[data-testid="stWidgetLabel"] label {
-        font-weight: 700 !important;
-        font-size: 0.92rem !important;
+    /* 4. Kolom isian: cekung (inset), cincin oranye plasma saat aktif */
+    div[data-baseweb="input"], div[data-baseweb="textarea"],
+    div[data-baseweb="base-input"]:not(div[data-baseweb="input"] *):not(div[data-baseweb="textarea"] *) {
+        background-color: #F8F9FB !important;
+        border: 1px solid var(--field-line) !important;
+        border-radius: var(--r-ctl) !important;
+        box-shadow: var(--sh-inset) !important;
+        transition: border-color .12s ease, box-shadow .12s ease;
     }
-
-    /* 4. FIX SEMUA KOLOM INPUT (Text, Number, Date, Password, TextArea) */
-    div[data-baseweb="input"],
-    div[data-baseweb="base-input"],
-    div[data-baseweb="textarea"] {
-        background-color: #FFFFFF !important;
-        border: 1.5px solid #CBD5E1 !important;
-        border-radius: 10px !important;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+    div[data-baseweb="input"] div[data-baseweb="base-input"],
+    div[data-baseweb="textarea"] div[data-baseweb="base-input"] {
+        background: transparent !important; border: 0 !important; box-shadow: none !important;
     }
-
-    div[data-baseweb="input"] input,
-    div[data-baseweb="base-input"] input,
-    div[data-baseweb="textarea"] textarea,
-    .stTextInput input,
-    .stNumberInput input,
-    .stDateInput input,
-    .stTextArea textarea {
-        background-color: #FFFFFF !important;
-        color: #0F172A !important;
-        -webkit-text-fill-color: #0F172A !important;
-        caret-color: #0F172A !important;
-        font-weight: 600 !important;
-        font-size: 0.95rem !important;
+    div[data-baseweb="input"]:focus-within, div[data-baseweb="textarea"]:focus-within,
+    div[data-baseweb="select"] > div:focus-within {
+        border-color: var(--plasma) !important; box-shadow: var(--sh-inset), 0 0 0 3px var(--plasma-soft) !important;
+    }
+    div[data-baseweb="input"] input, div[data-baseweb="base-input"] input,
+    div[data-baseweb="textarea"] textarea, .stTextInput input, .stNumberInput input,
+    .stDateInput input, .stTextArea textarea {
+        background-color: transparent !important;
+        color: var(--ink) !important; -webkit-text-fill-color: var(--ink) !important;
+        caret-color: var(--plasma) !important;
+        font-weight: 500 !important; font-size: 0.95rem !important;
+        font-variant-numeric: tabular-nums;
         padding: 10px 14px !important;
     }
-
-    input:disabled,
-    textarea:disabled,
-    div[data-baseweb="base-input"] input:disabled {
-        background-color: #F1F5F9 !important;
-        color: #0F172A !important;
-        -webkit-text-fill-color: #0F172A !important;
-        opacity: 1 !important;
-        font-weight: 700 !important;
+    input:disabled, textarea:disabled {
+        background-color: #E4E8ED !important; color: var(--ink) !important;
+        -webkit-text-fill-color: var(--ink) !important; opacity: 1 !important; font-weight: 600 !important;
     }
-
     input::placeholder, textarea::placeholder {
-        color: #64748B !important;
-        -webkit-text-fill-color: #64748B !important;
-        opacity: 1 !important;
+        color: #657182 !important; -webkit-text-fill-color: #657182 !important; opacity: 1 !important;
+    }
+    div[data-testid="stNumberInput"] button, div[data-baseweb="input"] button {
+        background-color: #EEF1F5 !important; color: var(--ink) !important;
+    }
+    div[data-testid="stNumberInput"] button svg, div[data-baseweb="input"] button svg {
+        fill: var(--ink) !important; color: var(--ink) !important;
     }
 
-    div[data-testid="stNumberInput"] button,
-    div[data-baseweb="input"] button {
-        background-color: #F8FAFC !important;
-        color: #0F172A !important;
-    }
-    div[data-testid="stNumberInput"] button svg,
-    div[data-baseweb="input"] button svg {
-        fill: #0F172A !important;
-        color: #0F172A !important;
-    }
-
-    /* 5. FIX DROPDOWN SELECTBOX & MULTISELECT */
+    /* 5. Dropdown & multiselect */
     div[data-baseweb="select"] > div {
-        background-color: #FFFFFF !important;
-        border: 1.5px solid #CBD5E1 !important;
-        border-radius: 10px !important;
-        color: #0F172A !important;
+        background-color: #F8F9FB !important;
+        border: 1px solid var(--field-line) !important;
+        border-radius: var(--r-ctl) !important;
+        box-shadow: var(--sh-inset) !important;
         min-height: 44px !important;
+        transition: border-color .12s ease, box-shadow .12s ease;
     }
-
-    div[data-baseweb="select"] span,
-    div[data-baseweb="select"] div,
-    div[data-baseweb="select"] input {
-        color: #0F172A !important;
-        -webkit-text-fill-color: #0F172A !important;
-        font-weight: 600 !important;
+    div[data-baseweb="select"] span, div[data-baseweb="select"] div, div[data-baseweb="select"] input {
+        color: var(--ink) !important; -webkit-text-fill-color: var(--ink) !important; font-weight: 500 !important;
     }
-
-    div[data-baseweb="select"] svg {
-        fill: #0F172A !important;
-        color: #0F172A !important;
-    }
-
+    div[data-baseweb="select"] svg { fill: var(--muted) !important; color: var(--muted) !important; }
     span[data-baseweb="tag"] {
-        background-color: #E0F2FE !important;
-        border: 1px solid #7DD3FC !important;
-        border-radius: 6px !important;
+        background-color: #E8ECF1 !important; border: 1px solid var(--field-line) !important; border-radius: 8px !important;
     }
     span[data-baseweb="tag"] span {
-        color: #0369A1 !important;
-        -webkit-text-fill-color: #0369A1 !important;
-        font-weight: 700 !important;
+        color: var(--ink) !important; -webkit-text-fill-color: var(--ink) !important; font-weight: 600 !important;
     }
+    div[data-baseweb="popover"], div[data-baseweb="popover"] > div, div[data-baseweb="menu"],
+    ul[role="listbox"], li[role="option"] { background-color: #FBFCFD !important; color: var(--ink) !important; }
+    div[data-baseweb="popover"] > div { border: 1px solid var(--line) !important; border-radius: var(--r-ctl) !important; box-shadow: 0 10px 24px -8px rgba(16, 21, 28, 0.30) !important; }
+    li[role="option"] span, li[role="option"] div { color: var(--ink) !important; font-weight: 500 !important; }
+    li[role="option"]:hover, li[role="option"][aria-selected="true"] { background-color: #EEF1F5 !important; }
 
-    div[data-baseweb="popover"],
-    div[data-baseweb="popover"] > div,
-    div[data-baseweb="menu"],
-    ul[role="listbox"],
-    li[role="option"] {
-        background-color: #FFFFFF !important;
-        color: #0F172A !important;
+    /* 6. Tombol. Utama = karbon dengan LED oranye, sekunder = perak.
+          Respons tekan 1px supaya terasa "masuk" dan tidak perlu ditekan dua kali. */
+    div[data-testid="stButton"] > button, div[data-testid="stFormSubmitButton"] > button,
+    div[data-testid="stDownloadButton"] > button {
+        border-radius: var(--r-btn) !important; min-height: 46px !important; padding: 10px 16px !important;
+        width: 100% !important; transform: none;
+        transition: background-color .12s ease, border-color .12s ease, transform .08s ease !important;
     }
-    li[role="option"] span,
-    li[role="option"] div {
-        color: #0F172A !important;
-        font-weight: 600 !important;
+    div[data-testid="stButton"] > button *, div[data-testid="stFormSubmitButton"] > button *,
+    div[data-testid="stDownloadButton"] > button * {
+        font-weight: 600 !important; font-size: 0.92rem !important; letter-spacing: 0 !important;
     }
-    li[role="option"]:hover,
-    li[role="option"][aria-selected="true"] {
-        background-color: #EFF6FF !important;
-        color: #007BFF !important;
-    }
+    div[data-testid="stButton"] > button:not(:disabled):active, div[data-testid="stFormSubmitButton"] > button:not(:disabled):active,
+    div[data-testid="stDownloadButton"] > button:not(:disabled):active { transform: translateY(1px) !important; }
 
-    /* 6. TOMBOL MERAH & BIRU PERSIS SiDATA */
-    div[data-testid="stButton"] > button[kind="primary"],
-    div[data-testid="stFormSubmitButton"] > button {
-        background: linear-gradient(135deg, #FF2E36 0%, #E11D48 100%) !important;
-        color: #FFFFFF !important;
-        border: none !important;
-        border-radius: 10px !important;
-        padding: 12px 18px !important;
-        min-height: 48px !important;
-        box-shadow: 0 6px 16px rgba(225, 29, 72, 0.25) !important;
-        transition: all 0.2s ease !important;
-        width: 100% !important;
+    div[data-testid="stButton"] > button[kind="primary"], div[data-testid="stFormSubmitButton"] > button {
+        background: linear-gradient(180deg, var(--carbon-hi), var(--carbon)) !important; border: 1px solid #000000 !important; color: #FFFFFF !important;
+        box-shadow: var(--sh-btn-dark) !important;
     }
-    div[data-testid="stButton"] > button[kind="primary"] *,
-    div[data-testid="stFormSubmitButton"] > button * {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
-        font-weight: 700 !important;
-        font-size: 0.92rem !important;
-        letter-spacing: 0.3px !important;
+    div[data-testid="stButton"] > button[kind="primary"] *, div[data-testid="stFormSubmitButton"] > button * {
+        color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;
     }
-    div[data-testid="stButton"] > button[kind="primary"]:hover,
-    div[data-testid="stFormSubmitButton"] > button:hover {
-        background: linear-gradient(135deg, #E11D48 0%, #BE123C 100%) !important;
-        transform: translateY(-2px) !important;
-        box-shadow: 0 10px 20px rgba(225, 29, 72, 0.35) !important;
+    div[data-testid="stButton"] > button[kind="primary"]:hover, div[data-testid="stFormSubmitButton"] > button:hover {
+        background: linear-gradient(180deg, #323C4A, #1A212B) !important; border-color: #000000 !important;
+    }
+    div[data-testid="stButton"] > button[kind="primary"]:active, div[data-testid="stFormSubmitButton"] > button:active {
+        box-shadow: none !important;
+    }
+    /* LED oranye di tombol utama (hanya titik kecil, tanpa animasi) */
+    div[data-testid="stButton"] > button[kind="primary"]:not(:disabled), div[data-testid="stFormSubmitButton"] > button:not(:disabled) {
+        display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 10px;
+    }
+    div[data-testid="stButton"] > button[kind="primary"]:not(:disabled) > div, div[data-testid="stFormSubmitButton"] > button:not(:disabled) > div {
+        width: auto !important; flex: 0 1 auto !important;
+    }
+    div[data-testid="stButton"] > button[kind="primary"]:not(:disabled)::before, div[data-testid="stFormSubmitButton"] > button:not(:disabled)::before {
+        content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--plasma);
+        box-shadow: 0 0 0 2px rgba(255, 90, 31, 0.28), 0 0 8px var(--plasma);
     }
 
     div[data-testid="stButton"] > button[kind="secondary"] {
-        background: linear-gradient(135deg, #007BFF 0%, #0056D2 100%) !important;
-        color: #FFFFFF !important;
-        border: none !important;
-        border-radius: 10px !important;
-        padding: 12px 18px !important;
-        min-height: 48px !important;
-        box-shadow: 0 6px 16px rgba(0, 123, 255, 0.22) !important;
-        transition: all 0.2s ease !important;
-        width: 100% !important;
+        background: linear-gradient(180deg, #FFFFFF, #E9EDF1) !important; border: 1px solid var(--field-line) !important; color: var(--ink) !important;
+        box-shadow: var(--sh-btn-light) !important;
     }
     div[data-testid="stButton"] > button[kind="secondary"] * {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
-        font-weight: 700 !important;
-        font-size: 0.92rem !important;
-        letter-spacing: 0.3px !important;
+        color: var(--ink) !important; -webkit-text-fill-color: var(--ink) !important;
     }
-    div[data-testid="stButton"] > button[kind="secondary"]:hover {
-        background: linear-gradient(135deg, #0056D2 0%, #003E99 100%) !important;
-        transform: translateY(-2px) !important;
-        box-shadow: 0 10px 20px rgba(0, 123, 255, 0.32) !important;
+    div[data-testid="stButton"] > button[kind="secondary"]:hover { background: linear-gradient(180deg, #FFFFFF, #DEE3E9) !important; }
+    div[data-testid="stButton"] > button:disabled, div[data-testid="stFormSubmitButton"] > button:disabled {
+        background: #E1E5EA !important; border: 1px solid var(--line) !important; color: #6E7A89 !important; box-shadow: none !important;
     }
-
-    div[data-testid="stButton"] > button:disabled,
-    div[data-testid="stFormSubmitButton"] > button:disabled {
-        background: #E2E8F0 !important;
-        color: #64748B !important;
-        border: 1.5px solid #CBD5E1 !important;
-        box-shadow: none !important;
-        transform: none !important;
+    div[data-testid="stButton"] > button:disabled *, div[data-testid="stFormSubmitButton"] > button:disabled * {
+        color: #6E7A89 !important; -webkit-text-fill-color: #6E7A89 !important;
     }
-    div[data-testid="stButton"] > button:disabled *,
-    div[data-testid="stFormSubmitButton"] > button:disabled * {
-        color: #64748B !important;
-        -webkit-text-fill-color: #64748B !important;
-    }
-
     div[data-testid="stDownloadButton"] > button {
-        background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
-        color: #FFFFFF !important;
-        border: none !important;
-        border-radius: 10px !important;
-        min-height: 48px !important;
+        background: linear-gradient(180deg, #14A675, var(--ok)) !important; border: 1px solid #0B7551 !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -8px rgba(11, 117, 81, 0.80) !important;
     }
-    div[data-testid="stDownloadButton"] > button * {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
-        font-weight: 700 !important;
-    }
+    div[data-testid="stDownloadButton"] > button * { color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; }
+    div[data-testid="stDownloadButton"] > button:hover { background: linear-gradient(180deg, #0F9468, #0B7551) !important; }
 
-    .btn-sidata-blue {
-        display: block;
-        width: 100%;
-        text-align: center;
-        background: linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%);
-        color: #FFFFFF !important;
-        padding: 13px 18px;
-        border-radius: 10px;
-        font-weight: 700;
-        font-size: 0.92rem;
-        text-decoration: none !important;
-        box-shadow: 0 6px 16px rgba(2, 132, 199, 0.22);
-        margin-top: 6px;
-        transition: all 0.2s ease;
+    /* Tombol berbentuk tautan (WhatsApp, SiDATA). Kelas lama tetap dipakai di banyak halaman. */
+    .btn-sidata-blue, .btn-sidata-red {
+        display: block; width: 100%; text-align: center; color: #FFFFFF !important;
+        padding: 13px 18px; border-radius: var(--r-btn); font-weight: 600; font-size: 0.92rem;
+        text-decoration: none !important; margin-top: 6px; box-sizing: border-box;
+        transition: background-color .12s ease, transform .08s ease;
     }
-    .btn-sidata-blue:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 10px 20px rgba(2, 132, 199, 0.32);
-    }
-    .btn-sidata-red {
-        display: block;
-        width: 100%;
-        text-align: center;
-        background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
-        color: #FFFFFF !important;
-        padding: 13px 18px;
-        border-radius: 10px;
-        font-weight: 700;
-        font-size: 0.92rem;
-        text-decoration: none !important;
-        box-shadow: 0 6px 16px rgba(239, 68, 68, 0.22);
-        margin-top: 6px;
-        transition: all 0.2s ease;
-    }
-    .btn-sidata-red:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 10px 20px rgba(239, 68, 68, 0.32);
-    }
+    .btn-sidata-blue:active, .btn-sidata-red:active { transform: translateY(1px); }
+    .btn-sidata-blue { background: linear-gradient(180deg, #3A74FF, var(--brand)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -8px rgba(29, 91, 255, 0.70); }
+    .btn-sidata-blue:hover { background: var(--brand-dark); }
+    .btn-sidata-red { background: linear-gradient(180deg, #E8523A, var(--pbu)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -8px rgba(217, 58, 30, 0.70); }
+    .btn-sidata-red:hover { background: #B8301A; }
 
-    /* 7. FILE UPLOADER, EXPANDER & TABS */
+    /* 7. Upload, expander, tab, tabel */
     section[data-testid="stFileUploaderDropzone"] {
-        background-color: #FFFFFF !important;
-        border: 2px dashed #94A3B8 !important;
-        border-radius: 12px !important;
+        background-color: #F4F6F8 !important; border: 1.5px dashed #98A4B3 !important; border-radius: var(--r-card) !important;
+        transition: border-color .12s ease, background-color .12s ease;
     }
-    section[data-testid="stFileUploaderDropzone"] * {
-        color: #0F172A !important;
-    }
+    section[data-testid="stFileUploaderDropzone"]:hover { border-color: var(--plasma) !important; background-color: #FFF5F0 !important; }
+    section[data-testid="stFileUploaderDropzone"] * { color: var(--ink) !important; }
     section[data-testid="stFileUploaderDropzone"] button {
-        background-color: #F1F5F9 !important;
-        border: 1px solid #CBD5E1 !important;
-        color: #0F172A !important;
+        background: linear-gradient(180deg, #FFFFFF, #E9EDF1) !important; border: 1px solid var(--field-line) !important; color: var(--ink) !important;
+        border-radius: var(--r-btn) !important;
     }
-
     div[data-testid="stExpander"] {
-        background-color: #FFFFFF !important;
-        border: 1px solid #E2E8F0 !important;
-        border-radius: 12px !important;
+        background: var(--panel) !important; border: 1px solid var(--line) !important;
+        border-radius: var(--r-card) !important; box-shadow: var(--sh-flat) !important;
     }
-    div[data-testid="stExpander"] summary p,
-    div[data-testid="stExpander"] summary span {
-        color: #0F172A !important;
-        font-weight: 700 !important;
+    div[data-testid="stExpander"] summary { transition: background-color .12s ease; border-radius: var(--r-card); }
+    div[data-testid="stExpander"] summary:hover { background-color: rgba(16, 21, 28, 0.04); }
+    div[data-testid="stExpander"] summary p, div[data-testid="stExpander"] summary span {
+        color: var(--ink) !important; font-weight: 600 !important;
     }
-
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 8px;
-        background-color: transparent !important;
-    }
+    .stTabs [data-baseweb="tab-list"] { gap: 4px; background: transparent !important; border-bottom: 1px solid var(--line); }
     .stTabs [data-baseweb="tab"] {
-        background-color: #E2E8F0 !important;
-        border-radius: 10px 10px 0 0 !important;
-        padding: 10px 20px !important;
-        font-weight: 700 !important;
+        background: transparent !important; border-radius: 10px 10px 0 0 !important;
+        padding: 10px 16px !important; font-weight: 600 !important; transition: background-color .12s ease;
     }
-    .stTabs [data-baseweb="tab"] * {
-        color: #334155 !important;
+    .stTabs [data-baseweb="tab"]:hover { background: rgba(16, 21, 28, 0.05) !important; }
+    .stTabs [data-baseweb="tab"] * { color: var(--muted) !important; }
+    .stTabs [aria-selected="true"] * { color: var(--ink) !important; }
+    .stTabs [data-baseweb="tab-highlight"] { background-color: var(--plasma) !important; height: 3px !important; border-radius: 2px; }
+    .stTabs [data-baseweb="tab-border"] { display: none !important; }
+    /* Streamlit versi baru (struktur react-aria): kolom isian, dropdown, dan tab tampil sama seperti versi lama */
+    div[data-testid="stTextInputRootElement"], div[data-testid="stTextAreaRootElement"], div[data-testid="stNumberInputContainer"],
+    div[data-testid="stDateInputField"],
+    div[data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"], div[data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"] {
+        background-color: #F8F9FB !important; border: 1px solid var(--field-line) !important;
+        border-radius: var(--r-ctl) !important; box-shadow: var(--sh-inset) !important;
+        transition: border-color .12s ease, box-shadow .12s ease;
     }
-    .stTabs [aria-selected="true"] {
-        background-color: #007BFF !important;
+    div[data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"], div[data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"] { min-height: 44px; }
+    div[data-testid="stTextInputRootElement"]:focus-within, div[data-testid="stTextAreaRootElement"]:focus-within,
+    div[data-testid="stNumberInputContainer"]:focus-within, div[data-testid="stDateInputField"]:focus-within,
+    div[data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"]:focus-within, div[data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"]:focus-within {
+        border-color: var(--plasma) !important; box-shadow: var(--sh-inset), 0 0 0 3px var(--plasma-soft) !important;
     }
-    .stTabs [aria-selected="true"] * {
-        color: #FFFFFF !important;
+    div[data-testid="stMultiSelect"] [data-tag] {
+        background-color: #E8ECF1 !important; border: 1px solid var(--field-line) !important; border-radius: 8px !important;
+    }
+    div[data-testid="stMultiSelect"] [data-tag], div[data-testid="stMultiSelect"] [data-tag] span, div[data-testid="stMultiSelect"] [data-tag] button {
+        color: var(--ink) !important; font-weight: 600 !important;
+    }
+    [data-testid="stTab"] { border-radius: 10px 10px 0 0 !important; transition: background-color .12s ease; }
+    [data-testid="stTab"]:hover { background: rgba(16, 21, 28, 0.05) !important; }
+    [data-testid="stTab"] p { color: var(--muted) !important; font-weight: 600 !important; }
+    [data-testid="stTab"][aria-selected="true"] p { color: var(--ink) !important; }
+    .react-aria-SelectionIndicator { background-color: var(--plasma) !important; border-radius: 2px; }
+    div[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
+    div[data-testid="stMetric"] {
+        background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 10px 14px; box-shadow: var(--sh-flat);
+    }
+    div[data-testid="stMetricValue"] { font-family: var(--font-num) !important; font-variant-numeric: tabular-nums; }
+
+    /* Pesan status (info / sukses / peringatan / error) */
+    div[data-testid="stAlert"] { border-radius: var(--r-ctl) !important; }
+
+    /* 8. Respons proses: garis scan oranye di atas layar selama aplikasi bekerja.
+          Muncul setelah 0,3 detik (proses cepat tidak berkedip), jadi petugas tahu
+          tombol sudah terproses dan tidak menekan berulang-ulang.
+          Yang bergerak hanya transform (digambar GPU), jadi tidak membebani HP. */
+    .stApp[data-test-script-state="running"]::before {
+        content: ""; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 999999; pointer-events: none;
+        background: rgba(255, 90, 31, 0.18); opacity: 0;
+        animation: sr-run-in .01s linear .3s forwards;
+    }
+    .stApp[data-test-script-state="running"]::after {
+        content: ""; position: fixed; top: 0; left: 0; width: 38%; height: 3px; z-index: 1000000; pointer-events: none;
+        background: linear-gradient(90deg, transparent, var(--plasma) 40%, #FFB08F 60%, transparent);
+        opacity: 0; transform: translateX(-100%); will-change: transform;
+        animation: sr-run-in .01s linear .3s forwards, sr-run-slide 1.05s ease-in-out infinite;
+    }
+    @keyframes sr-run-in { to { opacity: 1; } }
+    @keyframes sr-run-slide { from { transform: translateX(-100%); } to { transform: translateX(263%); } }
+    div[data-stale="true"], [data-stale="true"] { opacity: 0.82 !important; transition: none !important; }
+    *:focus-visible { outline: 2px solid var(--plasma); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+        .stApp[data-test-script-state="running"]::before { opacity: 1; }
+        .stApp[data-test-script-state="running"]::after { opacity: 1; width: 100%; transform: none; will-change: auto; }
     }
 
-    /* 8. LOGO BADGE PRESISI 100% DI TENGAH ATAS & KARTU AREA OPERASIONAL SiDATA */
-    .sidata-top-wrapper {
-        width: 100%;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        margin-top: 0px;
-        margin-bottom: 28px;
+    /* 9. Beranda: visor karbon dengan lensa dan garis scan oranye (statis, tanpa animasi) */
+    .hub-head {
+        position: relative; overflow: hidden;
+        display: flex; align-items: center; gap: 18px; padding: 18px 22px 26px 22px; margin: 14px 0 4px 0;
+        background: linear-gradient(180deg, #1A212B, var(--carbon)); border-radius: 24px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 24px -16px rgba(16, 21, 28, 0.60);
     }
-    .sidata-logo-badge {
-        background: #FFFFFF;
-        width: 210px;
-        padding: 20px 26px 18px 26px;
-        border-radius: 0 0 24px 24px;
-        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
-        border: 1px solid #E2E8F0;
-        border-top: none;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin: 0 auto 22px auto;
+    .hub-head::after {
+        content: ""; position: absolute; left: 22px; right: 22px; bottom: 11px; height: 2px; border-radius: 1px; pointer-events: none;
+        background: linear-gradient(90deg, rgba(255, 90, 31, 0), var(--plasma) 30%, var(--plasma) 55%, rgba(255, 90, 31, 0));
+        box-shadow: 0 0 10px var(--plasma);
     }
-    .sidata-logo-badge img {
-        width: 145px;
-        height: auto;
-        display: block;
-        margin: 0 auto;
-        object-fit: contain;
+    .hub-logo {
+        background: #FFFFFF; border: 0; border-radius: 12px; box-shadow: inset 0 -2px 3px rgba(16, 21, 28, 0.10);
+        padding: 6px 12px; display: flex; align-items: center; flex: 0 0 auto;
     }
-    .sidata-main-title {
-        font-size: 2.25rem !important;
-        font-weight: 800 !important;
-        color: #1E293B !important;
-        margin: 0 0 8px 0 !important;
-        letter-spacing: -0.5px !important;
-        text-align: center !important;
-        width: 100%;
+    .hub-logo img { height: 32px; width: auto; display: block; }
+    .hub-title { font-family: var(--font-head); font-size: 1.7rem; font-weight: 700; letter-spacing: 0.03em; color: #FFFFFF !important; line-height: 1.1; margin: 0; }
+    .hub-title::after {
+        content: ""; display: inline-block; width: 20px; height: 20px; border-radius: 50%; margin-left: 12px; vertical-align: middle;
+        background:
+            radial-gradient(circle at 36% 32%, rgba(255, 255, 255, 0.95) 0 9%, transparent 10%),
+            radial-gradient(circle, var(--plasma) 0 34%, #1A212B 36% 60%, #566170 62% 70%, #3A4452 72% 100%);
+        box-shadow: 0 0 10px rgba(255, 90, 31, 0.55);
     }
-    .sidata-main-sub {
-        font-size: 1.02rem !important;
-        color: #475569 !important;
-        font-weight: 500 !important;
-        margin: 0 !important;
-        text-align: center !important;
-        width: 100%;
+    .hub-sub { font-size: 0.92rem; color: #B4BECB !important; margin: 5px 0 0 0; line-height: 1.45; }
+    .hub-lead {
+        display: flex; align-items: center; gap: 10px;
+        font-family: var(--font-head); font-size: 0.98rem; font-weight: 600; color: var(--ink) !important; margin: 24px 0 12px 0;
+    }
+    .hub-lead::before {
+        content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--plasma); flex: 0 0 auto;
+        box-shadow: 0 0 0 2px rgba(255, 90, 31, 0.25), 0 0 8px var(--plasma);
     }
 
-    .sidata-area-card {
-        background: #FFFFFF;
-        border-radius: 22px;
-        padding: 34px 28px 28px 28px;
-        text-align: center;
-        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
-        border: 1px solid #E2E8F0;
-        min-height: 285px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 14px;
-        transition: transform 0.25s ease, box-shadow 0.25s ease;
+    /* Kartu area: panel perak dengan tab warna di tepi atas dan medali menara */
+    .st-key-area_plk, .st-key-area_pbu {
+        --c: var(--plk); position: relative;
+        background: var(--panel); border: 1px solid var(--line);
+        border-radius: var(--r-card); padding: 26px 22px 18px 22px; box-shadow: var(--sh-panel);
     }
-    .sidata-area-card:hover {
-        transform: translateY(-4px);
-        box-shadow: 0 18px 36px rgba(15, 23, 42, 0.09);
+    .st-key-area_pbu { --c: var(--pbu); }
+    .st-key-area_plk::before, .st-key-area_pbu::before {
+        content: ""; position: absolute; top: -1px; left: 22px; width: 46px; height: 4px; pointer-events: none;
+        border-radius: 0 0 4px 4px; background: var(--c); box-shadow: 0 3px 10px -2px var(--c);
     }
-    .sidata-card-heading {
-        font-size: 1.45rem !important;
-        font-weight: 800 !important;
-        color: #1E293B !important;
-        margin: 6px 0 10px 0 !important;
-        text-align: center !important;
+    .area-name { position: relative; padding-left: 60px; min-height: 24px; font-family: var(--font-head); font-size: 1.15rem; font-weight: 700; color: var(--ink) !important; margin: 0; line-height: 1.3; }
+    .area-name::before {
+        content: ""; position: absolute; left: 0; top: 0; width: 46px; height: 46px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='46' height='46' viewBox='0 0 46 46'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='80%25'%3E%3Cstop offset='0' stop-color='%23FFFFFF'/%3E%3Cstop offset='1' stop-color='%23DDE2E8'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='23' cy='23' r='22' fill='url(%23g)' stroke='%23BCC5D0'/%3E%3Cg transform='translate(10.5 10.5) scale(1.0833)' fill='none' stroke='%2310151C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 8 7.5 21M12 8l4.5 13M9.3 15h5.4M8.4 18h7.2M10.6 11.4h2.8'/%3E%3Ccircle cx='12' cy='6' r='1.3'/%3E%3Cpath d='M8.6 3.4a5 5 0 0 0 0 5.2M15.4 3.4a5 5 0 0 1 0 5.2'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
     }
-    .sidata-card-desc {
-        font-size: 0.93rem !important;
-        color: #475569 !important;
-        line-height: 1.6 !important;
-        margin: 0 !important;
-        text-align: center !important;
+    .area-cluster { padding-left: 60px; font-size: 0.9rem; color: var(--muted) !important; margin: 3px 0 0 0; line-height: 1.45; min-height: 20px; }
+    .area-meta { display: flex; align-items: baseline; gap: 8px; font-size: 0.88rem; color: var(--muted) !important; margin: 14px 0 14px 0; }
+    .area-meta b { color: var(--c) !important; font-weight: 700; font-family: var(--font-num); font-size: 1.9rem; line-height: 1; font-variant-numeric: tabular-nums; }
+    .area-link {
+        display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 0.9rem; font-weight: 600;
+        color: var(--c) !important; text-decoration: none !important;
     }
-    .sidata-pill-blue {
-        display: inline-block;
-        background-color: #EFF6FF;
-        color: #007BFF !important;
-        border: 1.5px solid #93C5FD;
-        border-radius: 999px;
-        padding: 5px 18px;
-        font-size: 0.78rem;
-        font-weight: 800;
-        letter-spacing: 0.6px;
-        margin: 12px 0;
+    .area-link::after {
+        content: ""; width: 14px; height: 14px; background: currentColor;
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 17 17 7M8 7h9v9'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 17 17 7M8 7h9v9'/%3E%3C/svg%3E") center / contain no-repeat;
     }
-    .sidata-pill-red {
-        display: inline-block;
-        background-color: #FFF1F2;
-        color: #FF2E36 !important;
-        border: 1.5px solid #FDA4AF;
-        border-radius: 999px;
-        padding: 5px 18px;
-        font-size: 0.78rem;
-        font-weight: 800;
-        letter-spacing: 0.6px;
-        margin: 12px 0;
-    }
-    .sidata-stat-blue {
-        font-size: 1.02rem;
-        font-weight: 800;
-        color: #007BFF !important;
-        margin-top: 14px;
-    }
-    .sidata-stat-red {
-        font-size: 1.02rem;
-        font-weight: 800;
-        color: #FF2E36 !important;
-        margin-top: 14px;
-    }
+    .area-link:hover { text-decoration: underline !important; }
+    .hub-note { font-size: 0.86rem; color: var(--muted) !important; margin: 14px 0 0 0; line-height: 1.5; }
+    .hub-foot { text-align: center; color: #6E7A89 !important; font-size: 0.78rem; margin-top: 36px; font-family: var(--font-num); }
 
-    /* 9. HEADER CARD HALAMAN DALAM & SECTION TITLE */
+    /* Bilah atas halaman dalam: penanda area dengan LED */
+    .area-chip {
+        display: flex; align-items: center; gap: 8px; min-height: 46px;
+        font-size: 0.9rem; font-weight: 600; color: var(--ink) !important; white-space: nowrap;
+    }
+    .area-chip i {
+        width: 9px; height: 9px; border-radius: 50%; background: var(--plk); display: inline-block; flex: 0 0 auto;
+        box-shadow: 0 0 0 3px rgba(29, 91, 255, 0.18), 0 0 8px rgba(29, 91, 255, 0.55);
+    }
+    .area-chip.pbu i { background: var(--pbu); box-shadow: 0 0 0 3px rgba(217, 58, 30, 0.18), 0 0 8px rgba(217, 58, 30, 0.55); }
+
+    /* 10. Judul halaman (visor karbon) & seksi */
     .header-card {
-        background: #FFFFFF !important;
-        padding: 28px 30px !important;
-        border-radius: 20px !important;
-        text-align: center !important;
-        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.06) !important;
-        margin-top: 10px !important;
-        margin-bottom: 28px !important;
-        border: 1px solid #E2E8F0 !important;
-        border-top: 5px solid #007BFF !important;
+        position: relative; overflow: hidden;
+        background: linear-gradient(180deg, #1A212B, var(--carbon)) !important; padding: 16px 20px 24px 20px !important; margin: 6px 0 18px 0 !important;
+        border: 0 !important; border-radius: 22px !important;
+        text-align: left !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 12px 22px -16px rgba(16, 21, 28, 0.60) !important;
     }
-    .header-card h1, .header-card h2, .header-card h3 {
-        color: #1E293B !important;
-        font-weight: 800 !important;
-        font-size: 1.75rem !important;
-        margin-bottom: 6px !important;
-        text-shadow: none !important;
+    .header-card::after {
+        content: ""; position: absolute; left: 20px; right: 20px; bottom: 10px; height: 2px; border-radius: 1px; pointer-events: none;
+        background: linear-gradient(90deg, rgba(255, 90, 31, 0), var(--plasma) 30%, var(--plasma) 55%, rgba(255, 90, 31, 0));
+        box-shadow: 0 0 8px var(--plasma);
     }
-    .header-card p, .header-card span, .header-card div {
-        color: #475569 !important;
-        font-size: 1rem !important;
-        font-weight: 500 !important;
-        margin: 0 !important;
+    .stApp .header-card h1, .stApp .header-card h2, .stApp .header-card h3 {
+        color: #FFFFFF !important; font-family: var(--font-head) !important; font-weight: 700 !important; font-size: 1.35rem !important;
+        letter-spacing: 0.01em; margin: 0 0 4px 0 !important; text-align: left !important; text-shadow: none !important;
     }
-
-    .section-title { 
-        color: #0F172A !important;
-        font-size: 1.22rem !important;
-        font-weight: 800 !important;
-        margin: 28px 0 14px 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        gap: 10px !important;
+    .stApp .header-card p, .stApp .header-card span, .stApp .header-card div {
+        color: #B4BECB !important; font-size: 0.92rem !important; font-weight: 400 !important;
+        margin: 0 !important; text-align: left !important;
     }
-    .section-title::before {
-        content: '';
-        display: block;
-        width: 6px;
-        height: 22px;
-        background: #007BFF;
-        border-radius: 4px;
+    .stApp .header-card h1 span, .stApp .header-card h2 span, .stApp .header-card h3 span { color: #FFFFFF !important; font-size: inherit !important; font-weight: inherit !important; }
+    .section-title {
+        position: relative; color: var(--ink) !important; font-family: var(--font-head); font-size: 1.02rem !important; font-weight: 700 !important;
+        margin: 26px 0 12px 0 !important; padding-bottom: 8px; border-bottom: 1px solid var(--line);
+        display: block !important;
     }
-
+    .section-title::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 40px; height: 3px; border-radius: 2px; background: var(--plasma); }
     .metric-3d {
-        background: #FFFFFF !important;
-        padding: 24px 20px !important;
-        border-radius: 16px !important;
-        text-align: center !important;
-        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05) !important;
-        border: 1px solid #E2E8F0 !important;
-        border-top: 4px solid #007BFF !important;
-        margin-bottom: 20px !important;
+        background: var(--panel) !important; padding: 14px 18px !important; border-radius: var(--r-ctl) !important;
+        text-align: left !important; box-shadow: var(--sh-flat) !important; border: 1px solid var(--line);
+        margin-bottom: 14px !important;
     }
-    .metric-title {
-        font-size: 0.85rem !important;
-        color: #64748B !important;
-        font-weight: 700 !important;
-        text-transform: uppercase !important;
-    }
+    .metric-title { font-size: 0.8rem !important; color: var(--muted) !important; font-weight: 600 !important; }
     .metric-value {
-        font-size: 1.8rem !important;
-        font-weight: 800 !important;
-        margin-top: 8px !important;
-        color: #0F172A !important;
+        font-size: 1.5rem !important; font-weight: 700 !important; margin-top: 4px !important;
+        color: var(--ink) !important; font-family: var(--font-num) !important; font-variant-numeric: tabular-nums;
     }
+    /* Kelas lama yang masih dipakai halaman "Report Lapangan" */
+    .sidata-area-card {
+        background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--sh-panel);
+        padding: 24px 22px; text-align: center;
+        display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+    }
+    .sidata-card-heading { font-family: var(--font-head); font-size: 1.2rem !important; font-weight: 700 !important; color: var(--ink) !important; margin: 6px 0 8px 0 !important; text-align: center !important; }
+    .sidata-card-desc { font-size: 0.92rem !important; color: var(--muted) !important; line-height: 1.6 !important; margin: 0 !important; text-align: center !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -579,17 +576,21 @@ IS_HP = st.session_state.view_mode == "hp"
 
 _CSS_COMMON = """
 <style>
-    /* Tombol pilih tampilan (segmented) */
+    /* Tombol pilih tampilan (segmented, cekung dengan kepala karbon) */
     .st-key-view_switch { display:flex; justify-content:flex-end; padding:10px 0 2px 0; }
     .st-key-view_switch div[role="radiogroup"] {
-        display:inline-flex; gap:2px; background:#E2E8F0; padding:3px; border-radius:999px;
+        display:inline-flex; gap:3px; background:#D3D9E0; padding:3px; border-radius:13px; border:1px solid var(--field-line);
+        box-shadow: inset 0 2px 3px rgba(16, 21, 28, 0.16);
     }
     .st-key-view_switch div[role="radiogroup"] label {
-        margin:0 !important; padding:6px 16px !important; border-radius:999px; cursor:pointer;
+        margin:0 !important; padding:6px 16px !important; border-radius:10px; cursor:pointer;
+        transition: background-color .12s ease;
     }
     .st-key-view_switch div[role="radiogroup"] label > div:first-child { display:none !important; }
+    .st-key-view_switch label[data-testid="stRadioOption"] > div > div:first-child:not([data-testid="stMarkdownContainer"]) { display:none !important; }
     .st-key-view_switch div[role="radiogroup"] label:has(input:checked) {
-        background:#FFFFFF; box-shadow:0 1px 3px rgba(15,23,42,.18);
+        background: linear-gradient(180deg, var(--carbon-hi), var(--carbon));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
     }
     .st-key-view_switch div[role="radiogroup"] label p {
         font-size:.82rem !important; font-weight:700 !important; margin:0 !important;
@@ -621,22 +622,29 @@ _CSS_WEB = """
 _CSS_HP = """
 <style>
     /* ---------- Kanvas: satu kolom ala aplikasi HP ---------- */
-    .stApp { background:#E9EEF8 !important; }
+    .stApp { background-color:#CDD4DD !important; background-image:none !important; }
     [data-testid="stMainBlockContainer"], .stMainBlockContainer, .main .block-container {
         max-width: 480px !important;
         margin: 0 auto !important;
         padding: 0.4rem 0.85rem 5rem 0.85rem !important;
-        background: #F4F7FE;
+        background-color: var(--canvas);
+        background-image: var(--tex);
+        background-size: 3px 3px;
     }
     @media (min-width: 700px) {   /* pratinjau di komputer: tampil seperti bingkai HP */
         [data-testid="stMainBlockContainer"], .stMainBlockContainer, .main .block-container {
             min-height: 100vh;
-            box-shadow: 0 0 0 1px #DCE3F0, 0 24px 60px rgba(15,23,42,.12);
+            box-shadow: 0 0 0 1px #B7C0CC, 0 24px 60px rgba(16,21,28,.16);
         }
     }
     .st-key-view_switch { justify-content:stretch; }
+    .st-key-view_switch > div, .st-key-view_switch [data-testid="stRadio"] { width:100%; }
     .st-key-view_switch div[role="radiogroup"] { display:flex; width:100%; }
     .st-key-view_switch div[role="radiogroup"] label { flex:1; justify-content:center; padding:10px 0 !important; }
+    /* Streamlit versi baru membungkus tiap pilihan dalam div; bungkus ini juga harus melebar */
+    .st-key-view_switch div[role="radiogroup"] > div { flex:1 1 0; display:flex; min-width:0; }
+    .st-key-view_switch div[role="radiogroup"] > div > label { flex:1 1 auto; display:flex; justify-content:center; align-items:center; }
+    .st-key-view_switch div[role="radiogroup"] > div > label > div { justify-content:center; }
 
     /* ---------- Kolom: ditumpuk ke bawah (4 kolom -> 2x2) ---------- */
     div[data-testid="stHorizontalBlock"] {
@@ -654,7 +662,7 @@ _CSS_HP = """
     /* Baris atas halaman dalam: tombol Beranda + badge area, menempel di atas saat scroll */
     div[data-testid="stHorizontalBlock"]:has(.st-key-btn_home) {
         flex-wrap: nowrap !important; position: sticky; top: 0; z-index: 60;
-        background: #F4F7FE; padding: 8px 0 6px 0; margin-bottom: 4px;
+        background: var(--canvas); border-bottom: 1px solid var(--line-soft); padding: 8px 0 6px 0; margin-bottom: 4px;
     }
     div[data-testid="stHorizontalBlock"]:has(.st-key-btn_home) > div[data-testid="stColumn"],
     div[data-testid="stHorizontalBlock"]:has(.st-key-btn_home) > div[data-testid="column"] {
@@ -666,20 +674,30 @@ _CSS_HP = """
     }
 
     /* ---------- Tipografi & kartu ---------- */
+    .hub-head { gap: 12px; padding: 14px 16px 24px 16px; border-radius: 22px; }
+    .hub-head > div:last-child { min-width: 0; }
+    .hub-head::after { left: 16px; right: 16px; bottom: 10px; }
+    .hub-logo { padding: 5px 10px; }
+    .hub-logo img { height: 26px; }
+    .hub-title { font-size: 1.4rem; }
+    .hub-sub { font-size: .84rem; }
+    .st-key-area_plk, .st-key-area_pbu { padding: 24px 16px 16px 16px; }
+    .st-key-area_plk::before, .st-key-area_pbu::before { left: 16px; }
     .sidata-logo-badge { width:170px; padding:14px 18px 12px 18px; margin-bottom:14px; }
     .sidata-logo-badge img { width:118px; }
     .sidata-top-wrapper { margin-bottom:18px; }
     .sidata-main-title { font-size:1.45rem !important; line-height:1.25 !important; }
     .sidata-main-sub { font-size:.86rem !important; line-height:1.45 !important; }
-    .sidata-area-card { min-height:0; padding:22px 16px 18px 16px; border-radius:18px; }
-    .sidata-card-heading { font-size:1.15rem !important; }
+    .sidata-area-card { min-height:0; padding:22px 16px 18px 16px; border-radius:16px; }
+    .sidata-card-heading { font-size:1.12rem !important; }
     .sidata-card-desc { font-size:.84rem !important; line-height:1.55 !important; }
-    .header-card { padding:16px 14px !important; border-radius:16px !important; margin-bottom:16px !important; }
-    .header-card h1, .header-card h2, .header-card h3 { font-size:1.2rem !important; }
-    .header-card p, .header-card span, .header-card div { font-size:.84rem !important; }
-    .section-title { font-size:1.05rem !important; margin:22px 0 10px 0 !important; }
+    .header-card { padding:14px 16px 22px 16px !important; border-radius:20px !important; margin-bottom:16px !important; }
+    .header-card::after { left: 16px; right: 16px; bottom: 9px; }
+    .stApp .header-card h1, .stApp .header-card h2, .stApp .header-card h3 { font-size:1.15rem !important; }
+    .stApp .header-card p, .stApp .header-card span, .stApp .header-card div { font-size:.84rem !important; }
+    .section-title { font-size:1.02rem !important; margin:22px 0 10px 0 !important; }
     .metric-3d { padding:14px 12px !important; margin-bottom:10px !important; }
-    .metric-value { font-size:1.45rem !important; }
+    .metric-value { font-size:1.4rem !important; }
     div[data-testid="stWidgetLabel"] p, div[data-testid="stWidgetLabel"] label { font-size:.88rem !important; }
     div[data-testid="stAlert"] { font-size:.88rem; }
 
@@ -699,13 +717,13 @@ _CSS_HP = """
     /* ---------- Tombol ---------- */
     div[data-testid="stButton"] > button, div[data-testid="stFormSubmitButton"] > button,
     div[data-testid="stDownloadButton"] > button {
-        min-height: 54px !important; border-radius: 12px !important; padding: 10px 12px !important;
+        min-height: 54px !important; border-radius: var(--r-btn) !important; padding: 10px 12px !important;
     }
     div[data-testid="stButton"] > button *, div[data-testid="stFormSubmitButton"] > button * {
         font-size: .9rem !important; line-height: 1.25 !important; white-space: normal !important;
     }
     .btn-sidata-blue, .btn-sidata-red {
-        padding: 16px 14px !important; font-size: .9rem !important; border-radius: 12px !important;
+        padding: 16px 14px !important; font-size: .9rem !important; border-radius: var(--r-btn) !important;
     }
 
     /* ---------- Tab, expander, upload ---------- */
@@ -720,6 +738,30 @@ _CSS_HP = """
 """
 
 st.markdown(_CSS_COMMON + (_CSS_HP if IS_HP else _CSS_WEB), unsafe_allow_html=True)
+
+_CSS_POLISH = """
+<style>
+    .st-key-view_switch div[role="radiogroup"] label p { font-size: .76rem !important; font-weight: 600 !important; color: var(--muted) !important; }
+    .st-key-view_switch div[role="radiogroup"] label:has(input:checked) p { color: #FFFFFF !important; }
+    .area-chip { box-sizing: border-box; }
+
+    /* ---- Stabilitas layar sentuh ---- */
+    /* Tarik-ke-bawah tidak lagi me-refresh halaman (isian formulir tidak hilang tak sengaja) */
+    html, body, [data-testid="stApp"], [data-testid="stMain"], section.main { overscroll-behavior-y: contain; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
+    /* Kolom yang sedang diisi tidak tertutup bar Kembali/Lanjut saat keyboard terbuka */
+    [data-testid="stMain"], section.main { scroll-padding-bottom: 8rem; }
+    ::selection { background: rgba(255, 90, 31, 0.28); }
+
+    /* ---- Notifikasi: warna semantik lebih tegas (emoji di teks sudah berfungsi sebagai ikon) ---- */
+    div[data-testid="stAlertContainer"] { border: 1px solid transparent !important; border-radius: var(--r-ctl) !important; }
+    div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"])    { background: #E6EEFD !important; border-color: rgba(37, 99, 235, 0.30) !important; }
+    div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) { background: #FEF0C7 !important; border-color: rgba(217, 119, 6, 0.38) !important; }
+    div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"])   { background: #FDE4E4 !important; border-color: rgba(220, 38, 38, 0.34) !important; }
+    div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) { background: #DDF7E8 !important; border-color: rgba(5, 150, 105, 0.34) !important; }
+</style>
+"""
+st.markdown(_CSS_POLISH, unsafe_allow_html=True)
 
 try:
     _sw = st.container(key="view_switch")   # butuh Streamlit >= 1.39
@@ -766,30 +808,30 @@ _CSS_WZ = """
     [data-testid="stMainBlockContainer"], .stMainBlockContainer, .main .block-container {
         padding-bottom: 7.5rem !important;
     }
-    /* Header langkah */
-    .wz-head { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:14px;
-               padding:12px 14px; margin:2px 0 12px 0; box-shadow:0 2px 8px rgba(15,23,42,.05); }
-    .wz-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:9px; }
-    .wz-top span { font-size:.68rem; font-weight:800; letter-spacing:.06em; color:#64748B; }
-    .wz-top b { font-size:1rem; color:#0F172A; }
+    /* Header langkah: panel perak dengan progres pil (selesai = karbon, sekarang = oranye) */
+    .wz-head { background: var(--panel); border:1px solid var(--line); border-radius:18px; box-shadow: var(--sh-panel);
+               padding:13px 15px 15px 15px; margin:2px 0 12px 0; }
+    .wz-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:11px; }
+    .wz-top span { font-family:var(--font-ui); font-size:.74rem; font-weight:600; letter-spacing:.04em; color:#566170; }
+    .wz-top b { font-family:var(--font-head); font-size:1rem; color:#10151C; }
     .wz-bar { display:flex; gap:4px; }
-    .wz-bar i { flex:1; height:6px; border-radius:99px; background:#E2E8F0; }
-    .wz-bar i.done { background:#10B981; }
-    .wz-bar i.cur { background:#0066FF; }
+    .wz-bar i { flex:1; height:7px; border-radius:4px; background:#CBD2DA; box-shadow: inset 0 1px 2px rgba(16,21,28,.18); }
+    .wz-bar i.done { background: linear-gradient(180deg, #27303C, #10151C); box-shadow:none; }
+    .wz-bar i.cur { background:#FF5A1F; box-shadow: 0 0 8px rgba(255,90,31,.60); }
 
     /* Ringkasan kelengkapan di langkah terakhir */
     .wz-row { display:flex; gap:8px; padding:9px 11px; border-radius:10px; margin-bottom:6px;
-              font-size:.86rem; line-height:1.4; }
-    .wz-row.ok   { background:#ECFDF5; color:#065F46; }
-    .wz-row.warn { background:#FFFBEB; color:#92400E; }
-    .wz-row.err  { background:#FEF2F2; color:#991B1B; }
+              font-size:.86rem; line-height:1.4; border-left:3px solid transparent; }
+    .wz-row.ok   { background:#ECFDF5; color:#065F46; border-left-color:#10B981; }
+    .wz-row.warn { background:#FFFBEB; color:#92400E; border-left-color:#F59E0B; }
+    .wz-row.err  { background:#FEF2F2; color:#991B1B; border-left-color:#EF4444; }
 
-    /* Bar Kembali / Lanjut menempel di bawah layar */
+    /* Bar Kembali / Lanjut menempel di bawah layar (tanpa blur, lebih ringan di HP) */
     .st-key-wz_nav {
         position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
         width: min(480px, 100vw); box-sizing: border-box; z-index: 900;
-        background: rgba(255,255,255,.97); backdrop-filter: blur(8px);
-        border-top: 1px solid #E2E8F0; box-shadow: 0 -6px 20px rgba(15,23,42,.10);
+        background: linear-gradient(180deg, #F4F6F8, #E3E7EC);
+        border-top: 1px solid var(--line); box-shadow: 0 -6px 14px -8px rgba(16,21,28,.30);
         padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 12px;
     }
     .st-key-wz_nav div[data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .5rem !important; }
@@ -867,16 +909,11 @@ def _wz_ringkasan(items):
 # ==========================================
 # 1. MASTER DATA & KONFIGURASI
 # ==========================================
-AUTHORIZED_PASSWORDS = [
-    "B09241925", "B09252588", "B09252589", "B09262648", "B09262667",
-    "B09262771", "B09262669", "B09262799", "B09252583", "B0924649",
-    "B09252500", "B09252501", "B0922270", "B0924599", "B09241097",
-    "B09241113", "B09241115", "B09252576", "B09241146", "B09252184",
-    "B09262613", "B09252531", "B09262666", "B09252577", "Yui2025",
-]
+# AUTHORIZED_PASSWORDS: dibaca dari env ADMIN_PASSWORDS (lihat blok konfigurasi produksi)
 CUTOFF_DATE = datetime(2026, 8, 1).date()
 
-cloudinary.config(cloud_name="ji9i1hei", api_key="277523771179144", api_secret="7eg20WV-Bzf9DXEoT8rg3H99V6c", secure=True)
+if CLOUDINARY_ACCOUNTS:
+    cloudinary.config(secure=True, **CLOUDINARY_ACCOUNTS[0])
 
 SHEET_REQUEST = "Form Request dana"        
 SHEET_PJB = "Form PJB"
@@ -893,6 +930,10 @@ MASTER_DATA = {
     "Tarakan": {"spreadsheet_id": "1lRj1YdZGQwY5vHg8P4wudK9V1O_lJuEYjdyHkXoB-Wg", "clusters": ["Tarakan Inner", "Tarakan Outer"], "names": ["HENDRA WIRTASI SIMANULLANG", "ARIZONA ROSADI", "KUKUH BHASKARA", "NATAL SIMBOLON", "HERMAWAN", "IRVAN DINATA VANDITYAWAN", "ENDRAS SAPTA", "AHMADI", "EDI PANJI ERMAYANA", "HANS RISKY RONI TUAH GIRSANG", "IRMANSYAH B. SANGAJI", "REMO REMOLDUS MANALU", "MOHAMMAD RAFAI", "FIRMAN SYAHRUL", "AZMIR", "PETRUS RESI KELORE", "ANIR REZKY", "AHDAN", "PARJON SIMANULLANG", "RUSDI", "HASRIADI", "PURO SUGONDO", "ALIMUDIN M. SAER", "KORNELIUS USI KELORE", "RUSDIANSYAH", "JONTES YUSDA SIMANULLANG", "NANI SETIANINGSIH", "UNGGUL NUGRAHA", "YOGABITA INDOTENO", "JHON KENNEDI SIMANULLANG", "RAFI MUHAMAD SYARIF", "AGRIVA", "SEPTIAN ALVITO", "M. DEDI RIZALDI", "SAHARUDDIN.", "MUHAMMAD RASYID", "SUPRIADI", "JULIMAT SIHITE", "EFNI NURYADIN", "ERWIN SAPUTRA ARIANSYAH", "ALVEUS", "SUPRIADI BANDANGAN"]},
     "Pontianak": {"spreadsheet_id": "1VmoWPImNFMjnaIQpBXEVYdMiTEzsz3P4tpmzfA0EMDE", "clusters": ["Sintang", "Singkawang", "Pontianak"], "names": ["ALOYSIUS", "RUDI", "RONIYANTO", "SUKADI", "HAIRIL", "AZMI ASHADIQI", "SUYADI", "ARIEF DARUL IKHWAN", "MUHAMMAD AL FATAH", "YUDIANSYAH", "RAHMAD INDRA IRAWAN", "MATIUS MARTIN", "RYVAEEL DEWANGGA", "AMIRDA ANGGA SAPUTRA", "IZHARUDDIN", "VINSENSIUS YOGI", "GUSTI ARIZAL", "MUHAMMAD MIFTAHUDIN, A.MD", "BAYU ANGGARA PUTRA", "YONI IRAWAN", "SUGANDI", "IRVAN ANDRIYANA", "ALDIANSYAH", "ABANG HAMDANI", "ABANG KUSDIANSYAH", "SUMAN", "SANGGARA ISMARAWARI", "IBIN", "VALENTINUS PETRO", "DWI KURNIAWAN ISMANTO", "ARISAFRIADI", "DONATUS DONI", "NUR AHMAD KARDIYANTO", "AGRI PERDANA", "AKHSANUL FIKI", "ALI ALAMSYAH", "MUHAMMAD FIRZHA GIANNI HARSYA", "RICKY ARDILAY", "FAISAL", "WIJI SANTOSO", "HISYAM MUTHOYIB", "ARIF RAHMAN NUGROHO", "TOTOK SUGIARTO", "PURWANDI SETIAWAN", "JULIANTO BHAKTI PUTRO, SH", "ILHAMMUDIN", "AGUNG", "ROSIDI", "ABRAR ELZAH FATHALIF", "HENDRI YULIANSYAH", "JAMIL", "GORO SUKARTONO", "OKTAPIANUS JUMIN", "ONNIE SYAEFUDDIN", "BUDI", "ULUL AMRY", "RUHIAT, A.MD", "SUPIANDI", "WAHYUDI", "SUHENDRIK", "M. ARKAM", "SYAFRI APRIJAL", "ARIANTO SUMANTRI", "TUTU AGE ANDIKA", "VIRANDA SAPTA, A.MD", "TOTO HERMANSYAH", "KURNIAWAN", "ROBI ISKANDAR MASDIANSYAH", "MUTIIN CHANDRA", "MISJANI", "KHAIRUL FARISD", "ANDRA", "DODI RATMAYANTO", "WAWAN DARYANA", "MISWARDI", "JUPRILIAUS PICO", "DEDY PURNOMO", "EDI KURNIAWAN", "DEDE GUNAWAN", "WANDALA JAGOARDI PANDALO", "KARIYADI", "REZQI AL BARQAH", "FIRMANSYAH, SP"]}
 }
+for _k in MASTER_DATA:
+    _v = (os.environ.get("SHEET_ID_" + _k.upper()) or "").strip()
+    if _v:
+        MASTER_DATA[_k]["spreadsheet_id"] = _v
 LIST_KEPERLUAN = ["", "Tshoot", "Backup", "Support", "PM", "Program BCP", "Program Quikwin", "Program G348T", "Pengiriman Material SPMS", "Pembelian Material", "Transportasi Air", "Lainnya (Ketik Manual)"]
 
 # ==============================================================================
@@ -900,7 +941,7 @@ LIST_KEPERLUAN = ["", "Tshoot", "Backup", "Support", "PM", "Program BCP", "Progr
 # ==============================================================================
 BBM_PRICE_RULES_SPBU = {
     "Pertalite":     {"default": 10000, "min": 9000,  "max": 10000},
-    "Pertamax":      {"default": 16000, "min": 11500, "max": 16000},
+    "Pertamax":      {"default": 16500, "min": 11500, "max": 16500},
     "Bio Solar":     {"default": 6000,  "min": 5500,  "max": 6000},
     "Dexlite":       {"default": 25000, "min": 12500, "max": 25000},
     "Pertamina Dex": {"default": 18500, "min": 13000, "max": 18500},
@@ -909,8 +950,8 @@ BBM_PRICE_RULES_SPBU = {
 BBM_PRICE_RULES_ECERAN = {
     "Pertalite":     {"default": 15000, "min": 13000, "max": 20000},
     "Pertamax":      {"default": 20000, "min": 19000, "max": 25000},
-    "Bio Solar":     {"default": 18000, "min": 15000, "max": 28000},
-    "Dexlite":       {"default": 29000, "min": 29000, "max": 30000},
+    "Bio Solar":     {"default": 18000, "min": 15000, "max": 30000},
+    "Dexlite":       {"default": 28000, "min": 29000, "max": 30000},
     "Pertamina Dex": {"default": 25000, "min": 20000, "max": 30000},
 }
 
@@ -1403,8 +1444,7 @@ def get_route_and_distance(lon1, lat1, lon2, lat2):
 def _parse_gcp_json_str(raw_str):
     import json
     s = str(raw_str or "").strip()
-    # Bersihkan jika user tidak sengaja menyalin tanda kutip 3 dari Streamlit Secrets
-    if (s.startswith('"""') and s.endswith('"""')) or (s.startswith("'''") and s.endswith("'''")):
+    if (s.startswith('"""') and s.endswith('"""')) or (s.startswith(") and s.endswith(")):
         s = s[3:-3].strip()
     elif (s.startswith('"') and s.endswith('"')) and not s.startswith('{"'):
         s = s[1:-1].strip()
@@ -1417,47 +1457,129 @@ def _parse_gcp_json_str(raw_str):
 
 @st.cache_resource
 def get_credentials():
-    # 1. Prioritas Utama (Railway / Render / Docker): Environment Variable GCP_JSON atau gcp_json
+    # 1. Railway / Render / Docker: Environment Variable GCP_JSON
     env_raw = os.environ.get("GCP_JSON") or os.environ.get("gcp_json")
     if env_raw and env_raw.strip():
-        creds_info = _parse_gcp_json_str(env_raw)
-        return Credentials.from_service_account_info(creds_info, scopes=SCOPES)
-
-    # 1b. Cadangan Base64 (opsional jika disimpan dalam GCP_JSON_B64)
+        return Credentials.from_service_account_info(_parse_gcp_json_str(env_raw), scopes=SCOPES)
     env_b64 = os.environ.get("GCP_JSON_B64")
     if env_b64 and env_b64.strip():
         decoded = base64.b64decode(env_b64.strip()).decode("utf-8")
-        creds_info = _parse_gcp_json_str(decoded)
-        return Credentials.from_service_account_info(creds_info, scopes=SCOPES)
-
-    # 2. Streamlit Cloud (st.secrets — dibungkus try/except agar aman jika secrets.toml tidak ada di Railway)
+        return Credentials.from_service_account_info(_parse_gcp_json_str(decoded), scopes=SCOPES)
+    # 2. Streamlit Cloud (st.secrets)
     try:
         if "gcp_json" in st.secrets:
-            creds_info = _parse_gcp_json_str(st.secrets["gcp_json"])
-            return Credentials.from_service_account_info(creds_info, scopes=SCOPES)
+            return Credentials.from_service_account_info(_parse_gcp_json_str(st.secrets["gcp_json"]), scopes=SCOPES)
         if "GCP_JSON" in st.secrets:
-            creds_info = _parse_gcp_json_str(st.secrets["GCP_JSON"])
-            return Credentials.from_service_account_info(creds_info, scopes=SCOPES)
+            return Credentials.from_service_account_info(_parse_gcp_json_str(st.secrets["GCP_JSON"]), scopes=SCOPES)
     except Exception:
         pass
+    # 3. Lokal Laptop
+    _cred_file = _data_file("credentials.json")
+    if os.path.exists(_cred_file):
+        return Credentials.from_service_account_file(_cred_file, scopes=SCOPES)
+    raise RuntimeError("Kredensial Google tidak ditemukan: isi variabel GCP_JSON (atau GCP_JSON_B64) di Railway Variables")
 
-    # 3. Lokal Laptop (credentials.json)
-    return Credentials.from_service_account_file("credentials.json", scopes=SCOPES)
+# ==========================================================================
+# 🛡️ PELINDUNG KUOTA GOOGLE SHEETS (agar 200+ pengguna tidak kena error 429)
+# Kuota Google: ±60 baca/menit dan ±60 tulis/menit per service account.
+# Dulu: tiap simpan membuka ulang Spreadsheet (2 baca + 1 tulis), tiap refresh data = 3 baca.
+# Sekarang: objek Spreadsheet/Worksheet dipakai ulang -> simpan = 1 tulis, refresh = 1 baca;
+# penulisan diantre di bawah batas kuota (menunggu, bukan gagal).
+# ==========================================================================
+import threading, collections, random, pickle
+
+_GQ_MAX_WRITE = int(os.environ.get("SHEETS_WRITES_PER_MIN", "50") or 50)
+_GQ_MAX_READ = int(os.environ.get("SHEETS_READS_PER_MIN", "45") or 45)
+_GQ_WINDOW = float(os.environ.get("SHEETS_QUOTA_WINDOW_SEC", "60") or 60)
+_MIN_REFRESH = float(os.environ.get("SHEETS_MIN_REFRESH_SEC", "4") or 4)
+_GS_TTL = 1800
+_gq_lock = threading.Lock()
+_gq_writes = collections.deque()
+_gq_reads = collections.deque()
+_gs_lock = threading.Lock()
+_GS_OBJ, _GS_WS, _GS_TITLES = {}, {}, {}
+
+def _gate(dq, limit):
+    """Antrean: maksimal `limit` panggilan per jendela waktu. Kelebihan menunggu giliran (tidak gagal)."""
+    while True:
+        with _gq_lock:
+            now = time.time()
+            while dq and now - dq[0] >= _GQ_WINDOW:
+                dq.popleft()
+            if len(dq) < limit:
+                dq.append(now)
+                return
+            wait = _GQ_WINDOW - (now - dq[0])
+        time.sleep(min(max(wait, 0.05), 1.5) + random.uniform(0, 0.15))
+
+def _write_gate():
+    _gate(_gq_writes, _GQ_MAX_WRITE)
+
+def _read_gate():
+    _gate(_gq_reads, _GQ_MAX_READ)
+
+def _is_quota(err):
+    s = str(err).lower()
+    return ("429" in s) or ("quota" in s) or ("rate" in s and "limit" in s)
+
+def _get_ss(sid, fresh=False):
+    c = _GS_OBJ.get(sid)
+    if c and not fresh and time.time() - c[0] < _GS_TTL:
+        return c[1]
+    _read_gate()
+    ss = gspread.authorize(get_credentials()).open_by_key(sid)
+    with _gs_lock:
+        _GS_OBJ[sid] = (time.time(), ss)
+    return ss
+
+def _get_ws(sid, name, fresh=False):
+    c = _GS_WS.get((sid, name))
+    if c and not fresh and time.time() - c[0] < _GS_TTL:
+        return c[1]
+    ss = _get_ss(sid, fresh)
+    _read_gate()
+    ws = ss.worksheet(name)
+    with _gs_lock:
+        _GS_WS[(sid, name)] = (time.time(), ws)
+    return ws
+
+def _get_titles(sid, fresh=False):
+    c = _GS_TITLES.get(sid)
+    if c and not fresh and time.time() - c[0] < _GS_TTL:
+        return c[1]
+    ss = _get_ss(sid, fresh)
+    _read_gate()
+    titles = {w.title for w in ss.worksheets()}
+    with _gs_lock:
+        _GS_TITLES[sid] = (time.time(), titles)
+    return titles
+
+def _gs_forget(sid):
+    """Lupakan objek tersimpan (mis. setelah error) agar percobaan berikutnya membuka ulang."""
+    with _gs_lock:
+        _GS_OBJ.pop(sid, None)
+        _GS_TITLES.pop(sid, None)
+        for k in [k for k in _GS_WS if k[0] == sid]:
+            _GS_WS.pop(k, None)
+
+def _gs_backoff(err, attempt):
+    return (8 + 6 * attempt if _is_quota(err) else 2.5 * (attempt + 1)) + random.uniform(0, 1.5)
 
 @st.cache_data(ttl=180, max_entries=8, show_spinner=False)
-def fetch_spreadsheet_data(spreadsheet_id):
+def _fetch_spreadsheet_data_cached(spreadsheet_id):
     ws_names = [SHEET_REQUEST, SHEET_PJB, SHEET_UM, SHEET_DISTRIBUSI, SHEET_APP, "Rekap PJB", SHEET_TIKET_PM, SHEET_ABSENSI]
     data = {name: [] for name in ws_names}
 
-    # Sistem Auto-Retry + Optimasi Batch Read (Hemat kuota Google API hingga 8x untuk 200 user di Railway)
+    # Auto-Retry + Batch Read (Hemat kuota Google API & cepat di Railway)
     for attempt in range(4):
         try:
-            client = gspread.authorize(get_credentials()).open_by_key(spreadsheet_id)
-            existing_titles = {ws.title for ws in client.worksheets()}
+            client = _get_ss(spreadsheet_id)
+            existing_titles = _get_titles(spreadsheet_id)
             valid_names = [n for n in ws_names if n in existing_titles]
             if valid_names:
                 try:
                     ranges = [f"'{n}'!A:AN" for n in valid_names]
+                    _read_gate()
                     batch_res = client.values_batch_get(ranges)
                     value_ranges = batch_res.get("valueRanges", [])
                     for idx_n, name in enumerate(valid_names):
@@ -1466,11 +1588,10 @@ def fetch_spreadsheet_data(spreadsheet_id):
                     gc.collect()
                     return data
                 except Exception:
-                    # Fallback baca satu per satu jika batch_get gagal
                     pass
-
             for name in valid_names:
                 try:
+                    _read_gate(); _read_gate()
                     raw_rows = client.worksheet(name).get_all_values()
                     data[name] = [r[:40] for r in raw_rows if any(str(cell).strip() != "" for cell in r)]
                     del raw_rows
@@ -1478,13 +1599,60 @@ def fetch_spreadsheet_data(spreadsheet_id):
                     data[name] = []
             gc.collect()
             return data
-        except Exception:
+        except Exception as _e:
+            _log_err("baca Google Sheets", _e)
+            if not _is_quota(_e):
+                _gs_forget(spreadsheet_id)
             if attempt < 3:
-                time.sleep(2.0 * (attempt + 1))
+                time.sleep(_gs_backoff(_e, attempt))
             else:
                 break
     gc.collect()
-    return data
+    # Gagal total (mis. kuota 429): lempar error supaya hasil kosong TIDAK tersimpan di cache.
+    raise RuntimeError("Google Sheets tidak dapat dibaca")
+
+_SS_LAST_GOOD, _SS_COOLDOWN, _SS_LAST_OK = {}, {}, {}
+_SS_TABS = [SHEET_REQUEST, SHEET_PJB, SHEET_UM, SHEET_DISTRIBUSI, SHEET_APP, "Rekap PJB", SHEET_TIKET_PM, SHEET_ABSENSI]
+
+def _ss_stale_or_empty(sid):
+    if sid in _SS_LAST_GOOD:
+        return pickle.loads(_SS_LAST_GOOD[sid])
+    return {n: [] for n in _SS_TABS}
+
+def fetch_spreadsheet_data(spreadsheet_id):
+    """Cache 180 dtk seperti sebelumnya, plus: (1) bila Google gagal/terbatas pakai data terakhir yang berhasil
+    dan jeda 20 dtk; (2) penulis langsung melihat datanya sendiri, pengguna lain maksimal tertinggal beberapa detik."""
+    now = time.time()
+    if _SS_COOLDOWN.get(spreadsheet_id, 0) > now:
+        return _ss_stale_or_empty(spreadsheet_id)
+    force = False
+    try:
+        force = bool(st.session_state.pop("_ss_force_fresh", False))
+    except Exception:
+        pass
+    if (not force) and spreadsheet_id in _SS_LAST_GOOD and now - _SS_LAST_OK.get(spreadsheet_id, 0) < _MIN_REFRESH:
+        return pickle.loads(_SS_LAST_GOOD[spreadsheet_id])
+    try:
+        d = _fetch_spreadsheet_data_cached(spreadsheet_id)
+        _SS_LAST_GOOD[spreadsheet_id] = pickle.dumps(d, protocol=pickle.HIGHEST_PROTOCOL)
+        _SS_LAST_OK[spreadsheet_id] = time.time()
+        return d
+    except Exception:
+        _SS_COOLDOWN[spreadsheet_id] = now + 20
+        return _ss_stale_or_empty(spreadsheet_id)
+
+def _clear_sheets_cache():
+    try:
+        _fetch_spreadsheet_data_cached.clear()
+    except Exception:
+        pass
+    try:
+        st.session_state["_ss_force_fresh"] = True
+    except Exception:
+        pass
+
+fetch_spreadsheet_data.clear = _clear_sheets_cache
+
 def update_pm_ticket_status(spreadsheet_id, tickets_to_update, new_status):
     try:
         client = gspread.authorize(get_credentials()).open_by_key(spreadsheet_id)
@@ -1501,9 +1669,9 @@ def update_pm_ticket_status(spreadsheet_id, tickets_to_update, new_status):
 def load_excel_data():
     site_dict, site_list = {}, []
     try:
-        df_site_pky = pd.read_excel("Hasil_910_Site.xlsx").fillna(0)
+        df_site_pky = pd.read_excel(_data_file("Hasil_910_Site.xlsx")).fillna(0)
         try:
-            df_site_pbun = pd.read_excel("Site ID Sidata Pangkalanbun.xlsx").fillna(0)
+            df_site_pbun = pd.read_excel(_data_file("Site ID Sidata Pangkalanbun.xlsx")).fillna(0)
             df_site = pd.concat([df_site_pky, df_site_pbun], ignore_index=True)
             del df_site_pbun
         except Exception:
@@ -1512,11 +1680,11 @@ def load_excel_data():
         site_dict = df_site.set_index('Site ID')[['Latitude Tujuan', 'Longtitude Tujuan']].to_dict('index')
         site_list = df_site['Site ID'].astype(str).tolist()
         del df_site
-    except Exception: pass
+    except Exception as _e: _log_err("baca file master", _e)
     
     tim_dict, list_nopol_csv = {}, []
     try:
-        df_tim = pd.read_excel("lonlat tim.xlsx").fillna(0)
+        df_tim = pd.read_excel(_data_file("lonlat tim.xlsx")).fillna(0)
         col_nama = next((c for c in df_tim.columns if 'nama' in c.lower()), None)
         col_lat = next((c for c in df_tim.columns if 'lat' in c.lower()), None)
         col_lon = next((c for c in df_tim.columns if 'lon' in c.lower() or 'lng' in c.lower()), None)
@@ -1525,10 +1693,10 @@ def load_excel_data():
                 nama_key = str(row[col_nama]).strip().upper()
                 tim_dict[nama_key] = {'Latitude': row.get(col_lat, 0), 'Longtitude': row.get(col_lon, 0)}
         del df_tim
-    except Exception: pass
+    except Exception as _e: _log_err("baca file master", _e)
         
     try:
-        df_nopol = pd.read_csv("DATA NOPOL MOBIL DAN GENSET NOP PLK.csv", sep=None, engine='python')
+        df_nopol = pd.read_csv(_data_file("DATA NOPOL MOBIL DAN GENSET NOP PLK.csv"), sep=None, engine='python')
         if 'NOPOL' not in df_nopol.columns and 'PIC' not in df_nopol.columns:
             df_nopol.columns = df_nopol.iloc[0].astype(str).str.strip()
             df_nopol = df_nopol[1:].reset_index(drop=True)
@@ -1544,11 +1712,11 @@ def load_excel_data():
                     if pic_name and nopol_val and nopol_val not in ["nan", "0", "None"]: 
                         tim_dict[pic_name]['NOPOL'] = nopol_val
         del df_nopol
-    except Exception: pass
+    except Exception as _e: _log_err("baca file master", _e)
 
     try:
         # Nama file disesuaikan dengan file terbaru Mas Okta
-        df_tim_pbun = pd.read_excel("NAMA NOP PANGKALANBUN.xlsx").fillna("")
+        df_tim_pbun = pd.read_excel(_data_file("NAMA NOP PANGKALANBUN.xlsx")).fillna("")
         
         col_lat_pbun = next((c for c in df_tim_pbun.columns if 'lat' in str(c).lower()), None)
         col_lon_pbun = next((c for c in df_tim_pbun.columns if 'lon' in str(c).lower() or 'lng' in str(c).lower()), None)
@@ -1575,13 +1743,13 @@ def load_excel_data():
                     if nopol not in list_nopol_csv:
                         list_nopol_csv.append(nopol)
         del df_tim_pbun
-    except Exception: pass
+    except Exception as _e: _log_err("baca file master", _e)
     
     nik_dict = {}
     try:
         for nik_file in ["NIK NOP PLK.xlsx", "Database_NIK.xlsx"]:
-            if os.path.exists(nik_file):
-                df_nik = pd.read_excel(nik_file).fillna("")
+            if os.path.exists(_data_file(nik_file)):
+                df_nik = pd.read_excel(_data_file(nik_file)).fillna("")
                 col_nama = next((c for c in df_nik.columns if 'nama' in c.lower()), None)
                 col_nik = next((c for c in df_nik.columns if 'nik' in c.lower() or 'nip' in c.lower()), None)
                 if col_nama and col_nik:
@@ -1591,7 +1759,7 @@ def load_excel_data():
                         if nm_key and nik_val and nik_val not in ["nan", "0", "None"]:
                             nik_dict[nm_key] = nik_val
                 del df_nik
-    except Exception: pass
+    except Exception as _e: _log_err("baca file master", _e)
         
     gc.collect()
     return site_dict, site_list, tim_dict, list_nopol_csv, nik_dict
@@ -2145,6 +2313,308 @@ def build_unit_full_history(req_r, pjb_r, app_r=None, spreadsheet_id=None):
 
     return summary_units, history_by_unit
 
+def build_live_ticket_audit_data(req_r, pjb_r, app_r, dist_r=None):
+    """
+    Menggabungkan data Request Dana, PJB, Approval, dan Distribusi secara historikal per tiket
+    untuk menu Live Monitoring (Audit Closing + Full Foto Ke Samping + Historikal KM/RH Mobil, Motor, Genset & Tim).
+    """
+    pjb_app_map = {}
+    req_app_map = {}
+    for a in (app_r[1:] if app_r and len(app_r) > 1 else []):
+        a_pad = (a + [""] * 8)[:8]
+        tk_a = str(a_pad[2]).strip().upper()
+        jns_a = str(a_pad[3]).strip()
+        st_a = str(a_pad[5]).strip().upper()
+        rem_a = str(a_pad[6]).strip()
+        if not tk_a:
+            continue
+        if jns_a == "Verifikasi PJB":
+            pjb_app_map[tk_a] = {"status": st_a, "remark": rem_a, "ts": str(a_pad[0]).strip()}
+        elif jns_a == "Request Dana":
+            req_app_map[tk_a] = {"status": st_a, "remark": rem_a, "ts": str(a_pad[0]).strip()}
+
+    dist_by_ticket = {}
+    if dist_r and len(dist_r) > 1:
+        for dr in dist_r[1:]:
+            d_pad = (dr + [""] * 6)[:6]
+            ket_d = str(d_pad[5]).strip()
+            if "AUTO-SUPPORT:" in ket_d.upper():
+                tk_d = ket_d.split(":", 1)[1].strip().upper()
+                dist_by_ticket[tk_d] = {
+                    "batch": str(d_pad[2]).strip(),
+                    "tgl_tf": str(d_pad[1]).strip(),
+                    "nominal_tf": clean_nominal(d_pad[4]),
+                }
+
+    pjb_by_ticket = {}
+    for p in (pjb_r[1:] if pjb_r and len(pjb_r) > 1 else []):
+        p_pad = (p + [""] * 40)[:40]
+        tk_p = str(p_pad[21]).strip().upper()
+        if not tk_p:
+            continue
+        pjb_by_ticket[tk_p] = p_pad
+
+    PJB_PHOTO_SPECS = [
+        (13, "Evidance Pengisian BBM"),
+        (14, "Kwitansi Support / Non-BBM"),
+        (15, "Foto Nota & KM/RH Akhir"),
+        (16, "Foto Material"),
+        (17, "Foto Nota Material"),
+        (18, "Foto Penginapan / Hotel"),
+        (19, "Evidance Pekerjaan (Closing)"),
+        (25, "Foto Full Botol/Liter Eceran"),
+        (26, "Foto Bukti Bayar Toko Eceran"),
+        (28, "Foto Aktivitas UM 1"),
+        (29, "Foto Aktivitas UM 2"),
+        (30, "Foto Aktivitas UM 3"),
+        (31, "Foto Aktivitas UM 4"),
+        (39, "Screenshot Tiket Genset"),
+    ]
+
+    def _extract_rekan(desc_text):
+        m = re.search(r"\[Tim:\s*(.*?)\]", str(desc_text or ""))
+        return m.group(1).strip() if m else "-"
+
+    def _detect_unit_type(kat_text):
+        kl = str(kat_text or "").lower()
+        if "genset" in kl: return "Genset"
+        if "mobil" in kl: return "Mobil"
+        if "motor" in kl: return "Motor"
+        return "-"
+
+    records = []
+    matched_pjb_tickets = set()
+
+    for r in (req_r[1:] if req_r and len(req_r) > 1 else []):
+        r_pad = (r + [""] * 24)[:24]
+        tk = str(r_pad[3]).strip().upper()
+        nama_pic = str(r_pad[5]).strip().upper()
+        if not tk and not nama_pic:
+            continue
+
+        p_pad = pjb_by_ticket.get(tk)
+        if p_pad is not None:
+            matched_pjb_tickets.add(tk)
+
+        tgl_req_d = parse_date(r_pad[1], r_pad[0])
+        tgl_req_str = tgl_req_d.strftime("%d/%m/%Y") if tgl_req_d != datetime(1970, 1, 1).date() else (str(r_pad[1]).strip() or "-")
+        ts_req_str = str(r_pad[0]).strip() or tgl_req_str
+
+        if p_pad is not None:
+            tgl_pjb_d = parse_date(p_pad[1], p_pad[0])
+            tgl_pjb_str = tgl_pjb_d.strftime("%d/%m/%Y") if tgl_pjb_d != datetime(1970, 1, 1).date() else (str(p_pad[1]).strip() or "-")
+            ts_pjb_str = str(p_pad[0]).strip() or tgl_pjb_str
+            lead_days = max(0, (tgl_pjb_d - tgl_req_d).days) if (tgl_req_d != datetime(1970, 1, 1).date() and tgl_pjb_d != datetime(1970, 1, 1).date()) else 0
+        else:
+            tgl_pjb_str = "-"
+            ts_pjb_str = "-"
+            lead_days = max(0, (get_now_wib().date() - tgl_req_d).days) if tgl_req_d != datetime(1970, 1, 1).date() else 0
+
+        base_tk = tk.split(" [")[0].strip()
+        req_app = req_app_map.get(tk) or req_app_map.get(base_tk) or {}
+        pjb_app = pjb_app_map.get(tk) or {}
+
+        if req_app.get("status") == "REJECTED":
+            st_closing, st_group, remark_adm = "❌ Request Ditolak", "REJECTED", req_app.get("remark", "-")
+        elif p_pad is None:
+            st_closing, st_group, remark_adm = "🔴 Belum PJB (Open)", "OPEN", req_app.get("remark", "-")
+        else:
+            p_st = pjb_app.get("status", "APPROVED")
+            remark_adm = pjb_app.get("remark", "-")
+            if p_st == "PENDING":
+                st_closing, st_group = "⏳ PJB Menunggu Verifikasi", "PENDING"
+            elif p_st == "REJECTED":
+                st_closing, st_group = "❌ PJB Ditolak (Revisi)", "REJECTED"
+            else:
+                st_closing, st_group = "🟢 Closing Valid (Approved)", "CLOSED"
+
+        role_val = str(r_pad[6]).strip().upper() or (str(p_pad[5]).strip().upper() if p_pad else "-")
+        cluster_val = str(r_pad[4]).strip() or (str(p_pad[3]).strip() if p_pad else "-")
+        site_val = str(r_pad[7]).strip() or (str(p_pad[6]).strip() if p_pad else "-")
+        kep_val = str(r_pad[8]).strip() or (str(p_pad[7]).strip() if p_pad else "-")
+        kat_val = (str(p_pad[8]).strip() if p_pad and str(p_pad[8]).strip() else str(r_pad[10]).strip()) or "-"
+        desc_val = str(r_pad[11]).strip() or (str(p_pad[9]).strip() if p_pad else "-")
+        rekan_tim = _extract_rekan(desc_val)
+
+        plat_val = re.sub(r'\s+', ' ', (str(p_pad[12]).strip().upper() if p_pad and str(p_pad[12]).strip() else str(r_pad[16]).strip().upper())) or "-"
+        tipe_unit = _detect_unit_type(kat_val)
+        satuan_ind = "RH" if tipe_unit == "Genset" else ("KM" if tipe_unit in ["Mobil", "Motor"] else "-")
+
+        km_awal = float(clean_indicator(r_pad[12])) if str(r_pad[12]).strip() else 0.0
+        km_akhir = float(clean_indicator(p_pad[10])) if (p_pad and str(p_pad[10]).strip()) else 0.0
+        trip_col = float(clean_indicator(p_pad[24])) if (p_pad and str(p_pad[24]).strip()) else 0.0
+        if trip_col > 0:
+            trip_val = trip_col
+        elif km_akhir > km_awal and km_awal > 0:
+            trip_val = round(km_akhir - km_awal, 2)
+        else:
+            trip_val = 0.0
+
+        liter_val = 0.0
+        if p_pad and str(p_pad[22]).strip():
+            liter_val, _, _ = parse_indonesian_indicator(p_pad[22], 0.0, "Liter")
+        harga_sat = clean_nominal(p_pad[23]) if p_pad else 0
+        nom_req = clean_nominal(r_pad[9])
+        nom_pjb = clean_nominal(p_pad[11]) if p_pad else 0
+
+        if tipe_unit == "Genset" and trip_val > 0 and liter_val > 0:
+            eff_str = f"{(liter_val / trip_val):.2f} L/RH"
+        elif tipe_unit in ["Mobil", "Motor"] and liter_val > 0 and trip_val > 0:
+            eff_str = f"{(trip_val / liter_val):.2f} KM/L"
+        else:
+            eff_str = "-"
+
+        photos_tf, photos_req, photos_pjb, seen_u = [], [], [], set()
+        if p_pad and str(p_pad[27]).strip().startswith("http"):
+            u_tf = str(p_pad[27]).strip()
+            photos_tf.append(("Bukti Transfer Dana", u_tf))
+            seen_u.add(u_tf)
+
+        if str(r_pad[20]).strip().startswith("http"):
+            u_rkm = str(r_pad[20]).strip()
+            if u_rkm not in seen_u:
+                photos_req.append(("KM/RH Awal (Request)", u_rkm))
+                seen_u.add(u_rkm)
+        if str(r_pad[21]).strip().startswith("http"):
+            u_rev = str(r_pad[21]).strip()
+            if u_rev not in seen_u:
+                photos_req.append(("Evidance Request", u_rev))
+                seen_u.add(u_rev)
+
+        if p_pad:
+            for c_idx, c_lbl in PJB_PHOTO_SPECS:
+                u_p = str(p_pad[c_idx]).strip()
+                if u_p.startswith("http") and u_p not in seen_u:
+                    photos_pjb.append((c_lbl, u_p))
+                    seen_u.add(u_p)
+
+        dist_info = dist_by_ticket.get(tk, {})
+        dt_sort = parse_timestamp_dt(r_pad[0], r_pad[1]) or datetime(1970, 1, 1)
+
+        records.append({
+            "dt_sort": dt_sort,
+            "tgl_req_date": tgl_req_d,
+            "tgl_req": tgl_req_str,
+            "ts_req": ts_req_str,
+            "tgl_pjb": tgl_pjb_str,
+            "ts_pjb": ts_pjb_str,
+            "lead_days": lead_days,
+            "tiket": tk,
+            "nama": nama_pic or "-",
+            "rekan_tim": rekan_tim,
+            "role": role_val or "-",
+            "cluster": cluster_val or "-",
+            "site": site_val or "-",
+            "keperluan": kep_val or "-",
+            "kategori": kat_val,
+            "deskripsi": desc_val,
+            "tipe_unit": tipe_unit,
+            "satuan_ind": satuan_ind,
+            "plat": plat_val,
+            "km_awal": km_awal,
+            "km_akhir": km_akhir,
+            "trip_val": round(trip_val, 2),
+            "jarak_satelit": str(r_pad[13]).strip() or "-",
+            "liter": round(liter_val, 2),
+            "harga_satuan": harga_sat,
+            "eff_str": eff_str,
+            "nom_req": nom_req,
+            "nom_pjb": nom_pjb,
+            "jam_mulai_gen": str(p_pad[37]).strip() if p_pad and str(p_pad[37]).strip() else "-",
+            "jam_akhir_gen": str(p_pad[38]).strip() if p_pad and str(p_pad[38]).strip() else "-",
+            "batch_dist": dist_info.get("batch", "-"),
+            "status_closing": st_closing,
+            "status_group": st_group,
+            "remark_admin": remark_adm or "-",
+            "photos_tf": photos_tf,
+            "photos_req": photos_req,
+            "photos_pjb": photos_pjb,
+            "total_photos": len(photos_tf) + len(photos_req) + len(photos_pjb),
+            "has_pjb": p_pad is not None,
+        })
+
+    # Sertakan PJB yang belum ada padanan di Form Request agar historikal 100% lengkap
+    for tk_p, p_pad in pjb_by_ticket.items():
+        if tk_p in matched_pjb_tickets:
+            continue
+        tgl_pjb_d = parse_date(p_pad[1], p_pad[0])
+        tgl_pjb_str = tgl_pjb_d.strftime("%d/%m/%Y") if tgl_pjb_d != datetime(1970, 1, 1).date() else (str(p_pad[1]).strip() or "-")
+        pjb_app = pjb_app_map.get(tk_p) or {}
+        p_st = pjb_app.get("status", "APPROVED")
+        if p_st == "PENDING":
+            st_closing, st_group = "⏳ PJB Menunggu Verifikasi", "PENDING"
+        elif p_st == "REJECTED":
+            st_closing, st_group = "❌ PJB Ditolak (Revisi)", "REJECTED"
+        else:
+            st_closing, st_group = "🟢 Closing Valid (Approved)", "CLOSED"
+
+        kat_val = str(p_pad[8]).strip() or "-"
+        tipe_unit = _detect_unit_type(kat_val)
+        satuan_ind = "RH" if tipe_unit == "Genset" else ("KM" if tipe_unit in ["Mobil", "Motor"] else "-")
+        km_akhir = float(clean_indicator(p_pad[10])) if str(p_pad[10]).strip() else 0.0
+        trip_val = float(clean_indicator(p_pad[24])) if str(p_pad[24]).strip() else 0.0
+        km_awal = round(max(0.0, km_akhir - trip_val), 2) if (km_akhir > 0 and trip_val > 0) else 0.0
+        liter_val = 0.0
+        if str(p_pad[22]).strip():
+            liter_val, _, _ = parse_indonesian_indicator(p_pad[22], 0.0, "Liter")
+
+        photos_tf, photos_pjb, seen_u = [], [], set()
+        if str(p_pad[27]).strip().startswith("http"):
+            u_tf = str(p_pad[27]).strip()
+            photos_tf.append(("Bukti Transfer Dana", u_tf))
+            seen_u.add(u_tf)
+        for c_idx, c_lbl in PJB_PHOTO_SPECS:
+            u_p = str(p_pad[c_idx]).strip()
+            if u_p.startswith("http") and u_p not in seen_u:
+                photos_pjb.append((c_lbl, u_p))
+                seen_u.add(u_p)
+
+        dt_sort = parse_timestamp_dt(p_pad[0], p_pad[1]) or datetime(1970, 1, 1)
+        records.append({
+            "dt_sort": dt_sort,
+            "tgl_req_date": tgl_pjb_d,
+            "tgl_req": "-",
+            "ts_req": "-",
+            "tgl_pjb": tgl_pjb_str,
+            "ts_pjb": str(p_pad[0]).strip() or tgl_pjb_str,
+            "lead_days": 0,
+            "tiket": tk_p,
+            "nama": str(p_pad[4]).strip().upper() or "-",
+            "rekan_tim": _extract_rekan(p_pad[9]),
+            "role": str(p_pad[5]).strip().upper() or "-",
+            "cluster": str(p_pad[3]).strip() or "-",
+            "site": str(p_pad[6]).strip() or "-",
+            "keperluan": str(p_pad[7]).strip() or "-",
+            "kategori": kat_val,
+            "deskripsi": str(p_pad[9]).strip() or "-",
+            "tipe_unit": tipe_unit,
+            "satuan_ind": satuan_ind,
+            "plat": re.sub(r'\s+', ' ', str(p_pad[12]).strip().upper()) or "-",
+            "km_awal": km_awal,
+            "km_akhir": km_akhir,
+            "trip_val": round(trip_val, 2),
+            "jarak_satelit": "-",
+            "liter": round(liter_val, 2),
+            "harga_satuan": clean_nominal(p_pad[23]),
+            "eff_str": f"{(liter_val / trip_val):.2f} L/RH" if (tipe_unit == "Genset" and trip_val > 0 and liter_val > 0) else (f"{(trip_val / liter_val):.2f} KM/L" if (tipe_unit in ["Mobil", "Motor"] and liter_val > 0 and trip_val > 0) else "-"),
+            "nom_req": 0,
+            "nom_pjb": clean_nominal(p_pad[11]),
+            "jam_mulai_gen": str(p_pad[37]).strip() or "-",
+            "jam_akhir_gen": str(p_pad[38]).strip() or "-",
+            "batch_dist": "-",
+            "status_closing": st_closing,
+            "status_group": st_group,
+            "remark_admin": pjb_app.get("remark", "-") or "-",
+            "photos_tf": photos_tf,
+            "photos_req": [],
+            "photos_pjb": photos_pjb,
+            "total_photos": len(photos_tf) + len(photos_pjb),
+            "has_pjb": True,
+        })
+
+    records.sort(key=lambda x: x["dt_sort"], reverse=True)
+    return records
+
 def build_nopol_distance_summary(pjb_r, req_r):
     """Membangun rekapitulasi jarak & odometer/RH terakhir per Nopol/ID Unit serta KM awal per tiket."""
     req_info_map = {}
@@ -2470,20 +2940,23 @@ def get_user_tickets_status(nama, req_rows, pjb_rows, app_rows):
             
     return outstanding_all, outstanding_lock, aging_tickets, sorted(history, key=lambda x: x["Status"], reverse=True)
 
-CLOUDINARY_ACCOUNTS = [
-    # 1. Akun Utama Baru (Aktif Sekarang)
-    {
-        "cloud_name": "ji9i1hei",
-        "api_key": "277523771179144",
-        "api_secret": "7eg20WV-Bzf9DXEoT8rg3H99V6c"
-    },
-    # 2. Akun Cadangan (Otomatis dipakai jika akun utama penuh / saat kuota bulanan akun lama sudah reset)
-    {
-        "cloud_name": "fxm61tjv",
-        "api_key": "624877324969231",
-        "api_secret": "LIFO6pfEg9fOM3nbsY8FBbVTpSI"
-    }
-]
+# CLOUDINARY_ACCOUNTS: dibaca dari env CLOUDINARY_URL_1 / CLOUDINARY_URL_2 (lihat blok konfigurasi produksi)
+
+def _cld_upload_any(src, **opts):
+    """Unggah ke akun Cloudinary pertama yang berhasil. Kredensial dikirim per-panggilan
+    (aman untuk banyak sesi bersamaan, tidak mengubah konfigurasi global)."""
+    last = None
+    for acc in CLOUDINARY_ACCOUNTS:
+        try:
+            return cloudinary.uploader.upload(
+                src, cloud_name=acc["cloud_name"], api_key=acc["api_key"],
+                api_secret=acc["api_secret"], secure=True, **opts)
+        except Exception as e:
+            last = e
+            _log.warning("cloudinary upload gagal (%s)", type(e).__name__)
+    if last is not None:
+        raise last
+    raise RuntimeError("Cloudinary belum diatur: isi CLOUDINARY_URL_1 di Railway Variables")
 
 def upload_foto(file):
     return upload_foto_compressed(file)
@@ -2505,25 +2978,18 @@ def upload_foto_compressed(file):
             img_byte_arr.close()
         del raw_bytes
 
-        for acc in CLOUDINARY_ACCOUNTS:
-            try:
-                cloudinary.config(
-                    cloud_name=acc["cloud_name"],
-                    api_key=acc["api_key"],
-                    api_secret=acc["api_secret"],
-                    secure=True
-                )
-                res = cloudinary.uploader.upload(
-                    f"data:image/jpeg;base64,{encoded}",
-                    resource_type="auto"
-                )
-                url = res.get("secure_url", "")
-                if url:
-                    del encoded
-                    gc.collect()
-                    return url
-            except Exception:
-                continue
+        try:
+            res = _cld_upload_any(
+                f"data:image/jpeg;base64,{encoded}",
+                resource_type="auto"
+            )
+            url = res.get("secure_url", "")
+            if url:
+                del encoded
+                gc.collect()
+                return url
+        except Exception:
+            pass
 
         del encoded
         gc.collect()
@@ -2543,16 +3009,19 @@ def get_local_img_base64(filepath):
 def append_data(sheet_name, data, spreadsheet_id):
     safe_data = [str(x) if x is not None else "" for x in data]
     # Coba otomatis hingga 4 kali jika koneksi Google sedang antre
-    for attempt in range(4):
+    for attempt in range(5):
         try:
-            client = gspread.authorize(get_credentials()).open_by_key(spreadsheet_id)
-            ws = client.worksheet(sheet_name)
+            ws = _get_ws(spreadsheet_id, sheet_name)
+            _write_gate()
             ws.append_row(safe_data, value_input_option="USER_ENTERED", table_range="A1", insert_data_option="INSERT_ROWS")
             fetch_spreadsheet_data.clear()
             return True
         except Exception as e:
-            if attempt < 3:
-                time.sleep(2.5 * (attempt + 1))
+            _log_err("simpan ke Sheets", e)
+            if not _is_quota(e):
+                _gs_forget(spreadsheet_id)
+            if attempt < 4:
+                time.sleep(_gs_backoff(e, attempt))
             else:
                 st.error(f"⚠️ Server Google sedang padat, silakan klik tombol Submit sekali lagi. Detail: {e}")
                 return False
@@ -2560,10 +3029,10 @@ def append_data(sheet_name, data, spreadsheet_id):
 def append_data_multiple(sheet_name, list_of_data, spreadsheet_id):
     safe_list = [[str(x) if x is not None else "" for x in data] for data in list_of_data]
     # Coba otomatis hingga 4 kali & kirim dalam 1x paket (Hemat Kuota API & Anti-Tumpuk)
-    for attempt in range(4):
+    for attempt in range(5):
         try:
-            client = gspread.authorize(get_credentials()).open_by_key(spreadsheet_id)
-            ws = client.worksheet(sheet_name)
+            ws = _get_ws(spreadsheet_id, sheet_name)
+            _write_gate()
             try:
                 ws.append_rows(safe_list, value_input_option="USER_ENTERED", table_range="A1", insert_data_option="INSERT_ROWS")
             except TypeError:
@@ -2573,8 +3042,11 @@ def append_data_multiple(sheet_name, list_of_data, spreadsheet_id):
             fetch_spreadsheet_data.clear()
             return True
         except Exception as e:
-            if attempt < 3:
-                time.sleep(2.5 * (attempt + 1))
+            _log_err("simpan ke Sheets", e)
+            if not _is_quota(e):
+                _gs_forget(spreadsheet_id)
+            if attempt < 4:
+                time.sleep(_gs_backoff(e, attempt))
             else:
                 st.error(f"⚠️ Server Google sedang padat, silakan klik tombol Submit sekali lagi. Detail: {e}")
                 return False
@@ -2590,7 +3062,11 @@ def update_approval_status(spreadsheet_id, row_index, new_status, remark="-"):
 
 def save_new_nopol_to_csv(new_plat):
     try:
-        file_name = "DATA NOPOL MOBIL DAN GENSET NOP PLK.csv"
+        _nm = "DATA NOPOL MOBIL DAN GENSET NOP PLK.csv"
+        file_name = os.path.join(DATA_DIR, _nm)
+        if not os.path.exists(file_name) and os.path.exists(os.path.join(BASE_DIR, _nm)) and DATA_DIR != BASE_DIR:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            shutil.copyfile(os.path.join(BASE_DIR, _nm), file_name)
         if os.path.exists(file_name):
             df = pd.read_csv(file_name, sep=None, engine='python')
             cols = df.columns.tolist()
@@ -2606,8 +3082,109 @@ def save_new_nopol_to_csv(new_plat):
         else:
             with open(file_name, "w") as f:
                 f.write(f"NOPOL,PIC\n{new_plat},")
+    except Exception as _e:
+        _log_err("simpan nopol baru", _e) 
+
+
+# ==========================================
+# 🩺 STATUS SISTEM (hanya tampil setelah login admin) + catatan start di Logs
+# ==========================================
+_FILE_MASTER = ["Hasil_910_Site.xlsx", "Site ID Sidata Pangkalanbun.xlsx", "lonlat tim.xlsx",
+                "NAMA NOP PANGKALANBUN.xlsx", "DATA NOPOL MOBIL DAN GENSET NOP PLK.csv"]
+
+def _proc_rss_mb():
+    try:
+        with open("/proc/self/status") as f:
+            for ln in f:
+                if ln.startswith("VmRSS:"):
+                    return int(ln.split()[1]) / 1024.0
     except Exception:
-        pass 
+        pass
+    return None
+
+def _mem_limit_mb():
+    for p in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            v = open(p).read().strip()
+            if v.isdigit() and int(v) < 1 << 40:
+                return int(v) / 1048576.0
+        except Exception:
+            pass
+    return None
+
+def _active_sessions():
+    try:
+        from streamlit.runtime import Runtime
+        return len(Runtime.instance()._session_mgr.list_active_sessions())
+    except Exception:
+        return None
+
+@st.cache_resource(show_spinner=False)
+def _boot_log():
+    miss = [f for f in _FILE_MASTER if not os.path.exists(_data_file(f))]
+    _log.info("start | waktu=%s | admin=%d | cloudinary=%d | nominal=%s | GCP=%s | DATA_DIR=%s | file master hilang=%s",
+              datetime.now().strftime("%d/%m/%Y %H:%M:%S"), len(AUTHORIZED_PASSWORDS), len(CLOUDINARY_ACCOUNTS),
+              "ya" if NOMINAL_PASSWORD else "tidak",
+              "ya" if (os.environ.get("GCP_JSON") or os.environ.get("GCP_JSON_B64") or os.environ.get("gcp_json")) else "tidak",
+              DATA_DIR, miss or "-")
+    return True
+_boot_log()
+
+def render_status_sistem():
+    """Ringkasan kesehatan sistem untuk admin. Tidak menampilkan nilai rahasia."""
+    with st.expander("🩺 Status sistem (cek Railway)", expanded=False):
+        rows = []
+        try:
+            wib = get_now_wib(); loc = datetime.now()
+            selisih = abs((loc - wib).total_seconds())
+            rows.append(("✅" if selisih < 120 else "⚠️", f"Jam server (WIB): **{wib.strftime('%d/%m/%Y %H:%M:%S')}**" + ("" if selisih < 120 else " — zona waktu kode belum WIB, cek APP_TZ")))
+            rows.append(("✅" if AUTHORIZED_PASSWORDS else "❌", f"Password admin terdaftar: **{len(AUTHORIZED_PASSWORDS)}**" + ("" if AUTHORIZED_PASSWORDS else " — isi ADMIN_PASSWORDS")))
+            rows.append(("✅" if NOMINAL_PASSWORD else "⚠️", "Password akses nominal: " + ("terisi" if NOMINAL_PASSWORD else "belum diisi (NOMINAL_PASSWORD)")))
+            rows.append(("✅" if len(CLOUDINARY_ACCOUNTS) >= 2 else ("⚠️" if CLOUDINARY_ACCOUNTS else "❌"), f"Akun Cloudinary (foto): **{len(CLOUDINARY_ACCOUNTS)}**" + ("" if CLOUDINARY_ACCOUNTS else " — isi CLOUDINARY_URL_1")))
+            try:
+                _cr = get_credentials()
+                rows.append(("✅", f"Kredensial Google terbaca. Pastikan Spreadsheet dibagikan (Editor) ke: `{getattr(_cr, 'service_account_email', '-')}`"))
+            except Exception as _e:
+                rows.append(("❌", f"Kredensial Google belum benar: {str(_e)[:120]}"))
+            hilang = [f for f in _FILE_MASTER if not os.path.exists(_data_file(f))]
+            rows.append(("✅" if not hilang else "⚠️", "File master (site, koordinat, nopol): " + ("lengkap" if not hilang else "tidak ditemukan → " + ", ".join(hilang))))
+            _ocr_ok = (pytesseract is not None) and bool(shutil.which("tesseract"))
+            rows.append(("✅" if _ocr_ok else "⚠️", "OCR nota eceran: " + ("aktif" if _ocr_ok else "tidak aktif (paket pytesseract / program tesseract belum terpasang)")))
+            try:
+                rows.append(("ℹ️", f"Panggilan ke Sheets {int(_GQ_WINDOW)} dtk terakhir: tulis **{len(_gq_writes)}**/{_GQ_MAX_WRITE}, baca **{len(_gq_reads)}**/{_GQ_MAX_READ}"))
+            except Exception:
+                pass
+            if DATA_DIR == BASE_DIR:
+                rows.append(("⚠️", "Nopol baru dari menu admin disimpan di folder aplikasi dan hilang saat deploy ulang. Pasang Volume lalu isi DATA_DIR bila perlu."))
+            else:
+                rows.append(("✅" if os.access(DATA_DIR, os.W_OK) else "❌", f"Folder data persisten: `{DATA_DIR}`"))
+            rss, lim, ses = _proc_rss_mb(), _mem_limit_mb(), _active_sessions()
+            if rss is not None:
+                rows.append(("ℹ️", f"RAM aplikasi: **{rss:,.0f} MB**" + (f" dari batas {lim:,.0f} MB" if lim else "") + (f" · sesi aktif: **{ses}**" if ses is not None else "")))
+        except Exception as _e:
+            rows.append(("❌", f"Gagal membaca status: {str(_e)[:100]}"))
+        for ic, tx in rows:
+            st.markdown(f"{ic} {tx}")
+        if st.button("Tes koneksi Google Sheets", key="btn_tes_sheets", use_container_width=True):
+            with st.spinner("Menghubungi Google Sheets..."):
+                for nop in ("Palangkaraya", "Pangkalanbun"):
+                    sid = MASTER_DATA.get(nop, {}).get("spreadsheet_id")
+                    if not sid:
+                        continue
+                    try:
+                        t0 = time.time()
+                        sh = gspread.authorize(get_credentials()).open_by_key(sid)
+                        titles = [w.title for w in sh.worksheets()]
+                        ms = int((time.time() - t0) * 1000)
+                        wajib = [SHEET_REQUEST, SHEET_PJB, SHEET_UM, SHEET_DISTRIBUSI, SHEET_APP, SHEET_TIKET_PM]
+                        kurang = [w for w in wajib if w not in titles]
+                        if kurang:
+                            st.warning(f"{nop}: terhubung ({ms} ms) tetapi tab belum ada: {', '.join(kurang)}")
+                        else:
+                            st.success(f"{nop}: terhubung ({ms} ms), semua tab wajib ada")
+                    except Exception as _e:
+                        _log_err(f"tes koneksi {nop}", _e)
+                        st.error(f"{nop}: gagal — {str(_e)[:160]}")
 
 # ==========================================
 # 3. INISIALISASI SESSION STATE & NAVIGASI (BEBAS RECURSION ERROR)
@@ -2620,19 +3197,17 @@ if 'selected_nop' not in st.session_state: st.session_state.selected_nop = ""
 if 'req_wa_ready' not in st.session_state: st.session_state.req_wa_ready = ""
 
 if st.session_state.page != "🏠 Hub Menu Utama":
-    st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
-    c_nav1, c_nav2 = st.columns([3, 1])
+    c_nav1, c_nav2 = st.columns([1, 4])
     with c_nav1:
-        if st.button("⬅️ BERANDA" if IS_HP else "⬅️ KEMBALI KE BERANDA UTAMA", use_container_width=True, key="btn_home"):
+        if st.button("← Beranda", use_container_width=True, key="btn_home"):
             st.session_state.page = "🏠 Hub Menu Utama"
             st.session_state.pdf_ready = False
             st.session_state.req_wa_ready = ""
             st.rerun()
     with c_nav2:
         if st.session_state.selected_nop:
-            warna_badge = "#FF2E36" if st.session_state.selected_nop == "Pangkalanbun" else "#007BFF"
-            st.markdown(f"<div style='background:{warna_badge}; color:#FFFFFF !important; padding:12px; border-radius:10px; text-align:center; font-weight:800;'>📍 AREA: {st.session_state.selected_nop.upper()}</div>", unsafe_allow_html=True)
-    st.markdown("<hr style='margin: 10px 0 25px 0; border-color: #E2E8F0;'>", unsafe_allow_html=True)
+            _cls_area = "pbu" if st.session_state.selected_nop == "Pangkalanbun" else ""
+            st.markdown(f"<div class='area-chip {_cls_area}'><i></i>NOP {st.session_state.selected_nop}</div>", unsafe_allow_html=True)
 
 # ==========================================
 # 4. SIDEBAR NAVIGATION & SHORTCUT SIDATA
@@ -2661,7 +3236,7 @@ st.sidebar.markdown(
 # ==========================================
 if st.session_state.page == "🏠 Hub Menu Utama":
     
-    # 1. LOGO BADGE PUTIH & JUDUL UTAMA (100% PRESISI TENGAH)
+    # 1. HEADER BERANDA
     logo_b64 = get_local_img_base64("koperasi-jasa-konstruksi-tower-event-organizer-network-monitoring-telekomunikasi-kisel-group-logo-kut.webp")
     if logo_b64:
         logo_html = f'<img src="{logo_b64}" alt="Kinarya Utama Teknik">'
@@ -2669,85 +3244,54 @@ if st.session_state.page == "🏠 Hub Menu Utama":
         logo_html = '<div><div style="font-weight:900; font-size:1.25rem; color:#1E293B !important; letter-spacing:1px;">KINARYA</div><div style="font-weight:600; font-size:0.75rem; color:#64748B !important;">UTAMA TEKNIK</div></div>'
 
     st.markdown(f"""
-        <div class="sidata-top-wrapper">
-            <div class="sidata-logo-badge">
-                {logo_html}
+        <div class="hub-head">
+            <div class="hub-logo">{logo_html}</div>
+            <div>
+                <div class="hub-title">SiRAPI</div>
+                <div class="hub-sub">Request dana dan penyelesaian PJB operasional NOP Palangkaraya &amp; Pangkalan Bun</div>
             </div>
-            <div class="sidata-main-title">SiRAPI NOP PLK & PBU Dashboard</div>
-            <div class="sidata-main-sub">📍 Pilih Area Operasional untuk Membuka Menu Request Dana, Penyelesaian PJB & Portal SiDATA</div>
         </div>
+        <div class="hub-lead">Pilih area kerja Anda</div>
     """, unsafe_allow_html=True)
 
-    # 2. DUA KARTU BESAR AREA OPERASIONAL (PALANGKARAYA vs PANGKALAN BUN)
-    col_area1, col_area2 = st.columns(2, gap="large")
+    # 2. DUA KARTU AREA (Palangkaraya | Pangkalan Bun)
+    _areas = [
+        ("area_plk", "Palangkaraya", "NOP Palangkaraya", "plk", "Palangkaraya"),
+        ("area_pbu", "Pangkalanbun", "NOP Pangkalan Bun", "pbu", "Pangkalan Bun"),
+    ]
+    _cols_area = st.columns(2, gap="large")
+    for _col, (_key, _nop, _judul, _kode, _nama_link) in zip(_cols_area, _areas):
+        with _col:
+            with _wz_box(_key):
+                st.markdown(
+                    f'<div class="area-name">{_judul}</div>'
+                    f'<div class="area-cluster">Cluster {", ".join(MASTER_DATA[_nop]["clusters"])}</div>'
+                    f'<div class="area-meta"><b>{len(MASTER_DATA[_nop]["names"])}</b> personel terdaftar</div>',
+                    unsafe_allow_html=True
+                )
+                _b1, _b2 = st.columns(2)
+                with _b1:
+                    if st.button("Request Dana", type="primary", use_container_width=True, key=f"req_{_kode}_card"):
+                        st.session_state.selected_nop = _nop
+                        st.session_state.req_nop = _nop
+                        st.session_state.req_wa_ready = ""
+                        st.session_state.page = "📝 Form Request Dana"
+                        st.rerun()
+                with _b2:
+                    if st.button("Penyelesaian PJB", type="secondary", use_container_width=True, key=f"pjb_{_kode}_card"):
+                        st.session_state.selected_nop = _nop
+                        st.session_state.page = "✅ Form PJB Operasional"
+                        st.rerun()
+                st.markdown(
+                    f'<a class="area-link" href="https://sidata.streamlit.app/" target="_blank" rel="noopener">Isi laporan SiDATA {_nama_link}</a>',
+                    unsafe_allow_html=True
+                )
 
-    with col_area1:
-        st.markdown(f"""
-            <div class="sidata-area-card">
-                <div>
-                    <div style="font-size: 3.1rem; line-height:1;">🗼</div>
-                    <div class="sidata-pill-blue">AREA OPERASIONAL 1</div>
-                    <div class="sidata-card-heading">NOP PALANGKARAYA</div>
-                    <div class="sidata-card-desc">
-                        Cluster Palangkaraya & Barito Raya — Pengajuan Dana Operasional (BBM, Akomodasi, Material), Penyelesaian Nota PJB, & Pelaporan SiDATA.
-                    </div>
-                </div>
-                <div class="sidata-stat-blue">📊 {len(MASTER_DATA['Palangkaraya']['names'])} Personel Terdaftar</div>
-            </div>
-        """, unsafe_allow_html=True)
-        b_plk1, b_plk2 = st.columns(2)
-        with b_plk1:
-            if st.button("🔵 REQUEST DANA PLK", type="secondary", use_container_width=True, key="req_plk_card"):
-                st.session_state.selected_nop = "Palangkaraya"
-                st.session_state.req_nop = "Palangkaraya"
-                st.session_state.req_wa_ready = ""
-                st.session_state.page = "📝 Form Request Dana"
-                st.rerun()
-        with b_plk2:
-            if st.button("🔵 PENYELESAIAN PJB PLK", type="secondary", use_container_width=True, key="pjb_plk_card"):
-                st.session_state.selected_nop = "Palangkaraya"
-                st.session_state.page = "✅ Form PJB Operasional"
-                st.rerun()
-        st.markdown(
-            '<a href="https://sidata.streamlit.app/" target="_blank" class="btn-sidata-blue">📊 ISI LAPORAN KE SIDATA (PALANGKARAYA)</a>',
-            unsafe_allow_html=True
-        )
-
-    with col_area2:
-        st.markdown(f"""
-            <div class="sidata-area-card">
-                <div>
-                    <div style="font-size: 3.1rem; line-height:1;">📡</div>
-                    <div class="sidata-pill-red">AREA OPERASIONAL 2</div>
-                    <div class="sidata-card-heading">NOP PANGKALAN BUN</div>
-                    <div class="sidata-card-desc">
-                        Cluster Pangkalanbun, Sampit & Ketapang — Pengajuan Dana Operasional (BBM, Akomodasi, Material), Penyelesaian Nota PJB, & Pelaporan SiDATA.
-                    </div>
-                </div>
-                <div class="sidata-stat-red">📊 {len(MASTER_DATA['Pangkalanbun']['names'])} Personel Terdaftar</div>
-            </div>
-        """, unsafe_allow_html=True)
-        b_pbu1, b_pbu2 = st.columns(2)
-        with b_pbu1:
-            if st.button("🔴 REQUEST DANA PBU", type="primary", use_container_width=True, key="req_pbu_card"):
-                st.session_state.selected_nop = "Pangkalanbun"
-                st.session_state.req_nop = "Pangkalanbun"
-                st.session_state.req_wa_ready = ""
-                st.session_state.page = "📝 Form Request Dana"
-                st.rerun()
-        with b_pbu2:
-            if st.button("🔴 PENYELESAIAN PJB PBU", type="primary", use_container_width=True, key="pjb_pbu_card"):
-                st.session_state.selected_nop = "Pangkalanbun"
-                st.session_state.page = "✅ Form PJB Operasional"
-                st.rerun()
-        st.markdown(
-            '<a href="https://sidata.streamlit.app/" target="_blank" class="btn-sidata-red">📊 ISI LAPORAN KE SIDATA (PANGKALAN BUN)</a>',
-            unsafe_allow_html=True
-        )
+    st.markdown('<div class="hub-note">Role TE, MBP, dan CME wajib melapor hasil kegiatan lapangan (Tshoot/PM) ke SiDATA.</div>', unsafe_allow_html=True)
 
     # 3. CEK STATUS TIKET PRIBADI & TIM BELUM PJB (LANGSUNG TAMPIL TERBUKA DI BERANDA)
     st.markdown("<hr style='margin: 35px 0 20px 0; border-color: #CBD5E1;'>", unsafe_allow_html=True)
-    st.markdown("<div class='section-title'>🔍 CEK STATUS TIKET & REMINDER TIM BELUM PJB</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>Cek status tiket</div>", unsafe_allow_html=True)
     
     # Default langsung ke Palangkaraya (index=0) agar tab Cek Tiket Pending langsung terbuka di layar!
     cek_nop = st.selectbox("Pilih Area Wilayah Pengecekan", list(MASTER_DATA.keys()), index=0, key="cek_area_hub")
@@ -2810,65 +3354,67 @@ if st.session_state.page == "🏠 Hub Menu Utama":
                 else:
                     st.success(f"🎉 Luar biasa! Seluruh tim di wilayah {cek_nop} sudah menyelesaikan PJB aktif.")
 
-    # 4. MENU KHUSUS ADMIN (SELALU TAMPIL JELAS DI BAWAH CEK TIKET)
-    st.markdown("<hr style='margin: 35px 0 20px 0; border-color: #CBD5E1;'>", unsafe_allow_html=True)
-    st.markdown("<div class='section-title'>🛡️ MENU KHUSUS ADMIN</div>", unsafe_allow_html=True)
-    
-    if not st.session_state.admin_logged_in:
-        c_adm1, c_adm2 = st.columns([3, 1])
-        with c_adm1:
-            pass_input = st.text_input("Masukkan Password Admin (Pusat):", type="password", placeholder="Ketik kata sandi admin...", key="pwd_admin_main")
-        with c_adm2:
-            st.markdown("<div style='height: 26px;'></div>", unsafe_allow_html=True)
-            if st.button("🔓 Buka Kunci Akses Admin", type="primary", use_container_width=True, key="btn_login_admin_main"):
-                if pass_input in AUTHORIZED_PASSWORDS:
-                    st.session_state.admin_logged_in = True
-                    st.rerun()
-                else:
-                    st.error("❌ Password Admin Salah!")
-    else:
-        st.success("✅ Akses Mode Admin Terbuka")
-        if st.button("🔒 Keluar Mode Admin", type="primary", key="btn_logout_admin_main"):
-            st.session_state.admin_logged_in = False
-            st.rerun()
+    # 4. MENU ADMIN (dilipat agar tidak mengganggu tim lapangan)
+    st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
+    with st.expander("Menu admin", expanded=bool(st.session_state.admin_logged_in)):
+        if not st.session_state.admin_logged_in:
+            if not AUTHORIZED_PASSWORDS:
+                st.warning("⚠️ Variabel ADMIN_PASSWORDS belum diatur di Railway, jadi belum ada yang bisa masuk sebagai admin.")
+            c_adm1, c_adm2 = st.columns([3, 1])
+            with c_adm1:
+                pass_input = st.text_input("Masukkan Password Admin (Pusat):", type="password", placeholder="Ketik kata sandi admin...", key="pwd_admin_main")
+            with c_adm2:
+                st.markdown("<div style='height: 26px;'></div>", unsafe_allow_html=True)
+                if st.button("🔓 Buka Kunci Akses Admin", type="primary", use_container_width=True, key="btn_login_admin_main"):
+                    if pass_input in AUTHORIZED_PASSWORDS:
+                        st.session_state.admin_logged_in = True
+                        st.rerun()
+                    else:
+                        st.error("❌ Password Admin Salah!")
+        else:
+            st.success("✅ Akses Mode Admin Terbuka")
+            if st.button("🔒 Keluar Mode Admin", type="primary", key="btn_logout_admin_main"):
+                st.session_state.admin_logged_in = False
+                st.rerun()
+            render_status_sistem()
             
-        st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
-        c_top_adm1, c_top_adm2 = st.columns(2)
-        with c_top_adm1:
-            if st.button("🎫 MASTER TIKET PM (Input Data PM Bulanan)", type="secondary", use_container_width=True):
-                st.session_state.page = "🎫 Master Tiket PM"
-                st.rerun()
-        with c_top_adm2:
-            if st.button("👥 MASTER TIM & NOPOL (Tambah/Edit Nama & Plat)", type="primary", use_container_width=True):
-                st.session_state.page = "👥 Master Tim & Nopol"
-                st.rerun()
+            st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
+            c_top_adm1, c_top_adm2 = st.columns(2)
+            with c_top_adm1:
+                if st.button("🎫 MASTER TIKET PM (Input Data PM Bulanan)", type="secondary", use_container_width=True):
+                    st.session_state.page = "🎫 Master Tiket PM"
+                    st.rerun()
+            with c_top_adm2:
+                if st.button("👥 MASTER TIM & NOPOL (Tambah/Edit Nama & Plat)", type="primary", use_container_width=True):
+                    st.session_state.page = "👥 Master Tim & Nopol"
+                    st.rerun()
         
-        c_a1, c_a2 = st.columns(2)
-        with c_a1:
-            if st.button("🛡️ APPROVAL CENTER (Validasi PJB & Revisi)", type="secondary", use_container_width=True):
-                st.session_state.page = "🛡️ Approval Center"
-                st.rerun()
-            if st.button("📈 LIVE MONITORING (Dashboard Analisa)", type="secondary", use_container_width=True):
-                st.session_state.page = "📈 Live Monitoring"
-                st.rerun()
-            if st.button("👀 REQ & PJB MONITORING (Pantau Tim & Warning)", type="primary", use_container_width=True):
-                st.session_state.page = "👀 Request & PJB Monitoring"
-                st.rerun()
-            if st.button("🔧 KONTROL, EDIT & HISTORI KM/RH (Mobil & Genset)", type="secondary", use_container_width=True):
-                st.session_state.page = "🔧 Kontrol & Edit KM/RH"
-                st.rerun()
-        with c_a2:
-            if st.button("🏦 MANAJEMEN KAS (Distribusi Dana)", type="secondary", use_container_width=True):
-                st.session_state.page = "🏦 Manajemen Kas & Distribusi"
-                st.rerun()
-            if st.button("🖨️ REPORT & AUTO PJB (Export Laporan)", type="secondary", use_container_width=True):
-                st.session_state.page = "🖨️ Auto PJB Report"
-                st.rerun()
-            if st.button("📢 INFO UPDATE SERVER & WA (Broadcast)", type="primary", use_container_width=True):
-                st.session_state.page = "📢 Info Update Server & WA"
-                st.rerun()
+            c_a1, c_a2 = st.columns(2)
+            with c_a1:
+                if st.button("🛡️ APPROVAL CENTER (Validasi PJB & Revisi)", type="secondary", use_container_width=True):
+                    st.session_state.page = "🛡️ Approval Center"
+                    st.rerun()
+                if st.button("📈 LIVE MONITORING (Dashboard Analisa)", type="secondary", use_container_width=True):
+                    st.session_state.page = "📈 Live Monitoring"
+                    st.rerun()
+                if st.button("👀 REQ & PJB MONITORING (Pantau Tim & Warning)", type="primary", use_container_width=True):
+                    st.session_state.page = "👀 Request & PJB Monitoring"
+                    st.rerun()
+                if st.button("🔧 KONTROL, EDIT & HISTORI KM/RH (Mobil & Genset)", type="secondary", use_container_width=True):
+                    st.session_state.page = "🔧 Kontrol & Edit KM/RH"
+                    st.rerun()
+            with c_a2:
+                if st.button("🏦 MANAJEMEN KAS (Distribusi Dana)", type="secondary", use_container_width=True):
+                    st.session_state.page = "🏦 Manajemen Kas & Distribusi"
+                    st.rerun()
+                if st.button("🖨️ REPORT & AUTO PJB (Export Laporan)", type="secondary", use_container_width=True):
+                    st.session_state.page = "🖨️ Auto PJB Report"
+                    st.rerun()
+                if st.button("📢 INFO UPDATE SERVER & WA (Broadcast)", type="primary", use_container_width=True):
+                    st.session_state.page = "📢 Info Update Server & WA"
+                    st.rerun()
 
-    st.markdown("<div style='text-align: center; color: #64748B !important; font-size: 0.85rem; margin-top:45px; font-weight:600;'>Created by Okta Pradika<br>KUT SYSTEM - SiRAPI AI V5 Enterprise Edition</div>", unsafe_allow_html=True)# PAGE ADMIN: MASTER TIKET PM
+    st.markdown("<div class='hub-foot'>Created by Okta Pradika<br>KUT SYSTEM - SiRAPI AI V5 Enterprise Edition</div>", unsafe_allow_html=True)# PAGE ADMIN: MASTER TIKET PM
 # ==========================================
 # ==========================================
 # PAGE ADMIN: KONTROL, EDIT & HISTORI KM MOBIL / MOTOR & RH GENSET MBP
@@ -3594,7 +4140,7 @@ elif st.session_state.page == "🎫 Master Tiket PM":
 # PAGE 1: FORM REQUEST DANA
 # ==========================================
 elif st.session_state.page == "📝 Form Request Dana":
-    st.markdown("<div class='header-card'><h2>📝 PORTAL PENGAJUAN DANA</h2><p>Operational System - Input Pengajuan Baru / Revisi (Multi-Split Engine)</p></div>", unsafe_allow_html=True)
+    st.markdown("<div class='header-card'><h2>Request Dana</h2><p>Input pengajuan baru atau revisi. Satu tiket dapat dipecah otomatis menjadi beberapa sub-tiket.</p></div>", unsafe_allow_html=True)
     _wz_render()
     
     with _wz_box("wz1_nop"):
@@ -4704,7 +5250,7 @@ elif st.session_state.page == "📝 Form Request Dana":
 # PAGE 2: FORM PJB OPERASIONAL 
 # ==========================================
 elif st.session_state.page == "✅ Form PJB Operasional":
-    st.markdown("<div class='header-card'><h2>✅ PORTAL PJB (PENYELESAIAN)</h2><p>Pilih dan selesaikan sub-tiket Anda secara spesifik.</p></div>", unsafe_allow_html=True)
+    st.markdown("<div class='header-card'><h2>Penyelesaian PJB</h2><p>Pilih dan selesaikan sub-tiket Anda secara spesifik.</p></div>", unsafe_allow_html=True)
     
     nop_cari = st.selectbox("📂 1. Pilih Database (NOP):", ["-- Pilih NOP --"] + list(MASTER_DATA.keys()))
     
@@ -4785,7 +5331,7 @@ elif st.session_state.page == "✅ Form PJB Operasional":
                             "Kategori Item": r[10] if len(r)>10 else "", 
                             "Keperluan": r[8] if len(r)>8 else ""
                         }
-                        if pass_nominal == "B0924649": 
+                        if NOMINAL_PASSWORD and pass_nominal == NOMINAL_PASSWORD: 
                             item["Nominal Request"] = f"Rp {clean_nominal(r[9]):,.0f}" if len(r)>9 else "Rp 0"
                         
                         if "PM" in (r[8] if len(r)>8 else ""):
@@ -5380,7 +5926,7 @@ elif st.session_state.page == "✅ Form PJB Operasional":
                                 with tempfile.NamedTemporaryFile(delete=False, suffix=".html") as tmp:
                                     tmp.write(html_um.encode('utf-8'))
                                     tmp_path = tmp.name
-                                res_cloud = cloudinary.uploader.upload(tmp_path, resource_type="raw")
+                                res_cloud = _cld_upload_any(tmp_path, resource_type="raw")
                                 pdf_link_cloud = res_cloud.get("secure_url", "")
                                 os.remove(tmp_path)
                             except Exception: pass
@@ -5407,7 +5953,10 @@ elif st.session_state.page == "✅ Form PJB Operasional":
                                 remark_app = ai_eceran_remark
                             else:
                                 remark_app = "⚠️ AI Mismatch OCR (Butuh Cek Manual)" if ai_mismatch_flag else "-"
-                            append_data(SHEET_APP, [ts_pjb_wib, d["Nama"], valid_cari_tiket, "Verifikasi PJB", nominal_pjb, "PENDING", remark_app], target_ss)
+                            _row_app = [ts_pjb_wib, d["Nama"], valid_cari_tiket, "Verifikasi PJB", nominal_pjb, "PENDING", remark_app]
+                            if not append_data(SHEET_APP, _row_app, target_ss):
+                                if not append_data(SHEET_APP, _row_app, target_ss):
+                                    st.warning("⚠️ PJB sudah tersimpan, tetapi antrean verifikasi admin belum tercatat. Mohon kabari admin dengan nomor tiket ini.")
                             
                             kata_motivasi = [
                                 "Kejujuran adalah kunci keberhasilan. Terima kasih atas kerja kerasmu hari ini! 💪",
@@ -5706,14 +6255,486 @@ elif st.session_state.page == "🏦 Manajemen Kas & Distribusi":
 # PAGE 5: LIVE MONITORING
 # ==========================================
 elif st.session_state.page == "📈 Live Monitoring":
-    st.markdown("<div class='header-card'><h2>📈 LIVE MONITORING DASHBOARD</h2><p>Analisa Kas, Daily Pengeluaran, Tracker Satelit, & Analisa Performa Mobil (NOPOL)</p></div>", unsafe_allow_html=True)
-    
-    nop_live = st.selectbox("🌐 Pilih Market (NOP):", ["-- Pilih NOP --"] + list(MASTER_DATA.keys()))
+    st.markdown("<div class='header-card'><h2>📈 LIVE MONITORING DASHBOARD</h2><p>Audit Closing & Full Foto ke Samping per Tiket/Tim/Role, Historikal KM/RH Mobil-Motor-Genset, Kas, Satelit & Performa Unit</p></div>", unsafe_allow_html=True)
+
+    st.markdown("""
+    <style>
+        .lm-card {
+            background-color: #FFFFFF; border: 1px solid #C3CBD5; border-radius: 16px;
+            background-image: linear-gradient(#10151C, #10151C); background-size: 44px 3px; background-position: 16px 0; background-repeat: no-repeat;
+            box-shadow: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(16, 21, 28, 0.08);
+            padding: 14px 16px; margin: 12px 0 18px 0;
+            content-visibility: auto; contain-intrinsic-size: auto 360px;
+        }
+        .lm-card-top {
+            display: flex; justify-content: space-between; align-items: center;
+            flex-wrap: wrap; gap: 8px; padding-bottom: 8px;
+            border-bottom: 1px solid #D8DEE5; margin-bottom: 8px;
+        }
+        .lm-badge {
+            font-size: 0.78rem; font-weight: 700; padding: 3px 11px;
+            border-radius: 999px; border: 1px solid #BCC5D0; background: linear-gradient(180deg, #FFFFFF, #EEF1F5);
+        }
+        .lm-meta {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 4px 16px; font-size: 0.84rem; color: #1E293B; line-height: 1.5;
+            margin-bottom: 10px;
+        }
+        /* Strip Foto Horizontal ke Samping (Full Foto Utuh object-fit: contain) */
+        .lm-photo-strip {
+            display: flex; flex-direction: row; flex-wrap: nowrap;
+            gap: 10px; overflow-x: auto; padding: 6px 2px 10px 2px;
+            align-items: stretch; scrollbar-width: thin; scrollbar-color: #AAB4C1 transparent;
+            -webkit-overflow-scrolling: touch;
+        }
+        .lm-photo-grid {
+            display: grid; gap: 10px; padding: 4px 0 8px 0;
+        }
+        .lm-photo-tile {
+            flex: 0 0 215px; width: 215px;
+            background: #F1F4F7; border: 1px solid #C3CBD5; border-radius: 12px;
+            padding: 7px; display: flex; flex-direction: column; justify-content: space-between;
+            box-sizing: border-box;
+        }
+        .lm-photo-grid .lm-photo-tile {
+            flex: initial; width: 100%;
+        }
+        .lm-photo-frame {
+            width: 100%; height: 195px; background: #FFFFFF;
+            border: 1px solid #D8DEE5; border-radius: 8px;
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden;
+        }
+        .lm-photo-frame.tall { height: 260px; }
+        .lm-photo-frame img {
+            max-width: 100%; max-height: 100%;
+            width: auto; height: auto;
+            object-fit: contain; display: block;
+        }
+        .lm-photo-tag {
+            display: inline-block; align-self: flex-start; font-size: 0.68rem; font-weight: 700;
+            padding: 2px 8px; border-radius: 999px; margin-bottom: 5px;
+            letter-spacing: 0.2px;
+        }
+        .lm-tag-tf  { background: #DCFCE7; color: #166534; }
+        .lm-tag-pjb { background: #DBEAFE; color: #1E40AF; }
+        .lm-tag-req { background: #FEF3C7; color: #92400E; }
+        .lm-photo-cap {
+            font-size: 0.76rem; font-weight: 600; color: #10151C;
+            margin-top: 6px; line-height: 1.25;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .lm-photo-zoom {
+            display: block; text-align: center; margin-top: 5px;
+            font-size: 0.73rem; font-weight: 700; color: #10151C !important;
+            text-decoration: none !important; background: linear-gradient(180deg, #FFFFFF, #E9EDF1);
+            border: 1px solid #BCC5D0; border-radius: 8px; padding: 4px 6px;
+            transition: background-color .12s ease;
+        }
+        .lm-photo-zoom:hover { background: #DEE3E9; }
+    </style>
+    """, unsafe_allow_html=True)
+
+    c_lv1, c_lv2 = st.columns([3, 1])
+    with c_lv1:
+        nop_live = st.selectbox("🌐 Pilih Market (NOP):", ["-- Pilih NOP --"] + list(MASTER_DATA.keys()), key="sel_nop_live_mon")
+    with c_lv2:
+        st.markdown("<div style='height: 26px;'></div>", unsafe_allow_html=True)
+        if st.button("🔄 Refresh Data Live", type="secondary", use_container_width=True, key="btn_ref_live_mon"):
+            fetch_spreadsheet_data.clear()
+            fetch_master_kmrh_sheet.clear()
+            st.rerun()
+
     if nop_live != "-- Pilih NOP --":
-        data_all = fetch_spreadsheet_data(MASTER_DATA[nop_live]["spreadsheet_id"])
-        um_r, rekap_r, pjb_r, req_r, app_r = data_all[SHEET_UM], data_all["Rekap PJB"], data_all[SHEET_PJB], data_all[SHEET_REQUEST], data_all[SHEET_APP]
-        
-        t1, t2, t3, t4, t5 = st.tabs(["💰 1. Sisa Kas", "🚨 2. Anomali", "🕵️ 3. Evaluasi Satelit", "🚗 4. Performa Mobil (NOPOL)", "⚡ 5. Datalog Genset"])
+        target_ss_live = MASTER_DATA[nop_live]["spreadsheet_id"]
+        with st.spinner("Menarik data Live Monitoring dari server..."):
+            data_all = fetch_spreadsheet_data(target_ss_live)
+            um_r = data_all.get(SHEET_UM, [])
+            rekap_r = data_all.get("Rekap PJB", [])
+            pjb_r = data_all.get(SHEET_PJB, [])
+            req_r = data_all.get(SHEET_REQUEST, [])
+            app_r = data_all.get(SHEET_APP, [])
+            dist_r = data_all.get(SHEET_DISTRIBUSI, [])
+            audit_records = build_live_ticket_audit_data(req_r, pjb_r, app_r, dist_r)
+
+        t_audit, t_hist_unit, t1, t2, t3, t4, t5 = st.tabs([
+            "📸 1. Audit Closing & Full Foto",
+            "🛣️ 2. Historikal KM/RH & Tim",
+            "💰 3. Sisa Kas",
+            "🚨 4. Anomali",
+            "🕵️ 5. Evaluasi Satelit",
+            "🚗 6. Performa Mobil",
+            "⚡ 7. Datalog Genset"
+        ])
+
+        # ==================================================================
+        # TAB 1: AUDIT CLOSING PER TIM, PER ROLE, PER TIKET + FULL FOTO KE SAMPING
+        # ==================================================================
+        with t_audit:
+            st.markdown("### 📸 Live Audit Closing Pekerjaan & Galeri Full Foto per Tiket")
+            st.info(
+                "💡 Pantau secara real-time **per Tim, per Role, dan per Tiket**: Tanggal Request, Tanggal PJB, "
+                "Status Closing, serta **Full Foto PJB, Bukti Transfer, & Evidence tersusun rapi ke samping** (klik foto untuk zoom Full HD)."
+            )
+
+            if not audit_records:
+                st.warning("Belum ada data Request / PJB di wilayah ini.")
+            else:
+                list_roles_aud = sorted(list(set([r["role"] for r in audit_records if r["role"] and r["role"] != "-"])))
+                list_names_aud = sorted(list(set([r["nama"] for r in audit_records if r["nama"] and r["nama"] != "-"])))
+
+                cf1, cf2, cf3 = st.columns(3)
+                with cf1:
+                    flt_role_aud = st.multiselect("💼 Filter Role:", list_roles_aud, default=[], placeholder="Semua Role", key="aud_flt_role")
+                with cf2:
+                    flt_pic_aud = st.selectbox("👤 Filter Nama Tim / PIC:", ["Semua Tim"] + list_names_aud, key="aud_flt_pic")
+                with cf3:
+                    flt_st_aud = st.selectbox(
+                        "✅ Filter Status Closing:",
+                        [
+                            "Semua Status",
+                            "🟢 Closing Valid (Approved)",
+                            "⏳ PJB Menunggu Verifikasi",
+                            "🔴 Belum PJB (Open)",
+                            "❌ Ditolak (Rejected)"
+                        ],
+                        key="aud_flt_status"
+                    )
+
+                cf4, cf5, cf6 = st.columns([2, 1, 1])
+                with cf4:
+                    q_search_aud = st.text_input("🔎 Cari Cepat (No Tiket / Site ID / Plat / Keperluan):", placeholder="Ketik kata kunci...", key="aud_flt_search").strip().upper()
+                with cf5:
+                    use_date_flt = st.checkbox("📅 Filter Rentang Tanggal", value=False, key="aud_use_date")
+                with cf6:
+                    only_with_photos = st.checkbox("📸 Hanya Yang Ada Foto", value=False, key="aud_only_photo")
+
+                d_start_aud, d_end_aud = None, None
+                if use_date_flt:
+                    cd_a1, cd_a2 = st.columns(2)
+                    with cd_a1: d_start_aud = st.date_input("Dari Tanggal:", value=get_now_wib().date() - timedelta(days=30), key="aud_d_start")
+                    with cd_a2: d_end_aud = st.date_input("Sampai Tanggal:", value=get_now_wib().date(), key="aud_d_end")
+
+                filtered_aud = []
+                for rec in audit_records:
+                    if flt_role_aud and rec["role"] not in flt_role_aud:
+                        continue
+                    if flt_pic_aud != "Semua Tim":
+                        if rec["nama"] != flt_pic_aud and flt_pic_aud not in str(rec["rekan_tim"]).upper():
+                            continue
+                    if flt_st_aud == "🟢 Closing Valid (Approved)" and rec["status_group"] != "CLOSED":
+                        continue
+                    elif flt_st_aud == "⏳ PJB Menunggu Verifikasi" and rec["status_group"] != "PENDING":
+                        continue
+                    elif flt_st_aud == "🔴 Belum PJB (Open)" and rec["status_group"] != "OPEN":
+                        continue
+                    elif flt_st_aud == "❌ Ditolak (Rejected)" and rec["status_group"] != "REJECTED":
+                        continue
+                    if only_with_photos and rec["total_photos"] == 0:
+                        continue
+                    if use_date_flt and d_start_aud and d_end_aud:
+                        rd = rec["tgl_req_date"]
+                        if rd == datetime(1970, 1, 1).date() or not (d_start_aud <= rd <= d_end_aud):
+                            continue
+                    if q_search_aud:
+                        hay = f"{rec['tiket']} {rec['nama']} {rec['rekan_tim']} {rec['site']} {rec['plat']} {rec['keperluan']} {rec['kategori']} {rec['deskripsi']}".upper()
+                        if q_search_aud not in hay:
+                            continue
+                    filtered_aud.append(rec)
+
+                tot_tkt_f = len(filtered_aud)
+                cnt_closed = sum(1 for r in filtered_aud if r["status_group"] == "CLOSED")
+                cnt_pend = sum(1 for r in filtered_aud if r["status_group"] == "PENDING")
+                cnt_open = sum(1 for r in filtered_aud if r["status_group"] == "OPEN")
+                pct_close = (cnt_closed / tot_tkt_f * 100.0) if tot_tkt_f > 0 else 0.0
+                sum_req_f = sum(r["nom_req"] for r in filtered_aud)
+                sum_pjb_f = sum(r["nom_pjb"] for r in filtered_aud)
+
+                km1, km2, km3, km4 = st.columns(4)
+                km1.metric("🎫 Total Tiket", f"{tot_tkt_f} Tiket")
+                km2.metric("🟢 Closing Valid", f"{cnt_closed} ({pct_close:.0f}%)")
+                km3.metric("⏳ Pending / 🔴 Open", f"{cnt_pend} / {cnt_open}")
+                km4.metric("💰 Total PJB vs Req", f"Rp {sum_pjb_f:,.0f}", delta=f"Req: Rp {sum_req_f:,.0f}", delta_color="off")
+
+                if filtered_aud:
+                    with st.expander("📊 Ringkasan Performa Closing per Tim & per Role", expanded=False):
+                        team_agg = {}
+                        for rec in filtered_aud:
+                            k_tm = (rec["nama"], rec["role"])
+                            if k_tm not in team_agg:
+                                team_agg[k_tm] = {"Nama Tim": rec["nama"], "Role": rec["role"], "Total Tiket": 0, "🟢 Closing": 0, "⏳ Pending": 0, "🔴 Open": 0, "❌ Reject": 0, "Total Req": 0, "Total PJB": 0, "Total Foto": 0}
+                            ag = team_agg[k_tm]
+                            ag["Total Tiket"] += 1
+                            if rec["status_group"] == "CLOSED": ag["🟢 Closing"] += 1
+                            elif rec["status_group"] == "PENDING": ag["⏳ Pending"] += 1
+                            elif rec["status_group"] == "OPEN": ag["🔴 Open"] += 1
+                            else: ag["❌ Reject"] += 1
+                            ag["Total Req"] += rec["nom_req"]
+                            ag["Total PJB"] += rec["nom_pjb"]
+                            ag["Total Foto"] += rec["total_photos"]
+                        rows_agg = []
+                        for ag in sorted(team_agg.values(), key=lambda x: (-x["Total Tiket"], x["Nama Tim"])):
+                            ag_copy = dict(ag)
+                            ag_copy["% Closing"] = f"{(ag['🟢 Closing'] / ag['Total Tiket'] * 100):.0f}%" if ag["Total Tiket"] > 0 else "0%"
+                            ag_copy["Total Req"] = f"Rp {ag['Total Req']:,.0f}"
+                            ag_copy["Total PJB"] = f"Rp {ag['Total PJB']:,.0f}"
+                            rows_agg.append(ag_copy)
+                        st.dataframe(pd.DataFrame(rows_agg), hide_index=True, use_container_width=True)
+
+                    st.markdown("##### 📋 Tabel Historikal Pekerjaan per Tiket")
+                    tbl_aud_rows = []
+                    for rec in filtered_aud:
+                        ind_str = f"{format_id_number(rec['km_awal'])} → {format_id_number(rec['km_akhir'])} {rec['satuan_ind']} (+{format_id_number(rec['trip_val'])})" if rec["tipe_unit"] != "-" and (rec["km_awal"] > 0 or rec["km_akhir"] > 0) else "-"
+                        tbl_aud_rows.append({
+                            "Tgl Req": rec["tgl_req"],
+                            "Tgl PJB": rec["tgl_pjb"],
+                            "No Tiket": rec["tiket"],
+                            "Nama PIC": rec["nama"],
+                            "Rekan Tim": rec["rekan_tim"],
+                            "Role": rec["role"],
+                            "Site ID": rec["site"],
+                            "Keperluan": rec["keperluan"],
+                            "Kategori": rec["kategori"],
+                            "Plat / Unit": rec["plat"],
+                            "KM / RH": ind_str,
+                            "Nominal Req": f"Rp {rec['nom_req']:,.0f}",
+                            "Nominal PJB": f"Rp {rec['nom_pjb']:,.0f}" if rec["has_pjb"] else "-",
+                            "Foto (TF/Req/PJB)": f"{len(rec['photos_tf'])}/{len(rec['photos_req'])}/{len(rec['photos_pjb'])}",
+                            "Status Closing": rec["status_closing"]
+                        })
+                    df_aud_tbl = pd.DataFrame(tbl_aud_rows)
+                    st.dataframe(df_aud_tbl, hide_index=True, use_container_width=True)
+                    st.download_button(
+                        "📥 Export Tabel Audit Closing (CSV)",
+                        data=df_aud_tbl.to_csv(index=False).encode("utf-8"),
+                        file_name=f"Audit_Closing_Live_{nop_live}_{get_now_wib().strftime('%d%m%Y')}.csv",
+                        mime="text/csv"
+                    )
+
+                    # ==============================================================
+                    # GALERI FULL FOTO KE SAMPING (RAPI DI LAPTOP — TIDAK PENUH KE BAWAH)
+                    # ==============================================================
+                    st.markdown("<hr>", unsafe_allow_html=True)
+                    st.markdown("#### 🖼️ Galeri Full Foto PJB, Bukti Transfer & Evidence (Tampilan Ke Samping)")
+
+                    c_vm1, c_vm2 = st.columns(2)
+                    with c_vm1:
+                        view_mode_aud = st.radio(
+                            "🎯 Mode Daftar Tiket:",
+                            ["📚 Daftar Tiket Berurutan (Per Halaman)", "🎯 Fokus 1 Tiket Detail (Pilih Tiket)"],
+                            horizontal=True,
+                            key="aud_view_mode"
+                        )
+                    with c_vm2:
+                        photo_layout_mode = st.radio(
+                            "📐 Susunan Foto (Full Utuh Tidak Terpotong):",
+                            ["↔️ 1 Baris ke Samping (Rapi & Ringkas)", "🔲 Grid 4 Kolom ke Samping", "🔍 Grid 3 Kolom Lebih Besar"],
+                            horizontal=True,
+                            key="aud_photo_layout"
+                        )
+
+                    def _render_ticket_audit_card(rec, idx_card, layout_mode):
+                        e = _html.escape
+                        bd_left = "#10B981" if rec["status_group"] == "CLOSED" else ("#F59E0B" if rec["status_group"] == "PENDING" else "#EF4444")
+                        bg_badge = "#ECFDF5" if rec["status_group"] == "CLOSED" else ("#FFFBEB" if rec["status_group"] == "PENDING" else "#FEF2F2")
+                        fg_badge = "#065F46" if rec["status_group"] == "CLOSED" else ("#92400E" if rec["status_group"] == "PENDING" else "#991B1B")
+
+                        # Gabung semua foto berurutan ke samping: Bukti TF -> PJB/Evidence -> Request
+                        all_tiles = []
+                        for lbl, url in rec["photos_tf"]:
+                            all_tiles.append(("BUKTI TF", "lm-tag-tf", lbl, url))
+                        for lbl, url in rec["photos_pjb"]:
+                            all_tiles.append(("PJB / EVIDENCE", "lm-tag-pjb", lbl, url))
+                        for lbl, url in rec["photos_req"]:
+                            all_tiles.append(("REQUEST", "lm-tag-req", lbl, url))
+
+                        frame_cls = "lm-photo-frame tall" if "Lebih Besar" in layout_mode else "lm-photo-frame"
+                        if "1 Baris ke Samping" in layout_mode:
+                            wrap_open = "<div class='lm-photo-strip'>"
+                        elif "Grid 4 Kolom" in layout_mode:
+                            wrap_open = "<div class='lm-photo-grid' style='grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));'>"
+                        else:
+                            wrap_open = "<div class='lm-photo-grid' style='grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));'>"
+
+                        if all_tiles:
+                            tiles_html = []
+                            for tag_txt, tag_cls, lbl_f, url_f in all_tiles:
+                                u_safe = e(url_f, quote=True)
+                                l_safe = e(lbl_f)
+                                tiles_html.append(
+                                    f"<div class='lm-photo-tile'>"
+                                    f"  <div><span class='lm-photo-tag {tag_cls}'>{tag_txt}</span>"
+                                    f"  <a href='{u_safe}' target='_blank' rel='noopener' title='Klik untuk buka foto Full HD'>"
+                                    f"    <div class='{frame_cls}'><img src='{u_safe}' loading='lazy' alt='{l_safe}'></div>"
+                                    f"  </a></div>"
+                                    f"  <div>"
+                                    f"    <div class='lm-photo-cap' title='{l_safe}'>{l_safe}</div>"
+                                    f"    <a class='lm-photo-zoom' href='{u_safe}' target='_blank' rel='noopener'>🔍 Buka Full HD</a>"
+                                    f"  </div>"
+                                    f"</div>"
+                                )
+                            gallery_html = wrap_open + "".join(tiles_html) + "</div>"
+                        else:
+                            gallery_html = "<div style='padding:10px 12px; background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:8px; font-size:0.83rem; color:#64748B;'>Belum ada lampiran foto untuk tiket ini.</div>"
+
+                        ind_html = f"{format_id_number(rec['km_awal'])} → {format_id_number(rec['km_akhir'])} {rec['satuan_ind']} (<b>+{format_id_number(rec['trip_val'])} {rec['satuan_ind']}</b>)" if rec["tipe_unit"] != "-" and (rec["km_awal"] > 0 or rec["km_akhir"] > 0) else "-"
+                        desc_short = e(rec["deskripsi"]) if rec["deskripsi"] and rec["deskripsi"] != "-" else "-"
+                        rem_html = f"<div style='margin-top:6px; padding:6px 10px; background:#FFFBEB; border-left:3px solid #F59E0B; border-radius:6px; font-size:0.8rem; color:#92400E;'><b>Catatan Admin/AI:</b> {e(rec['remark_admin'])}</div>" if rec["remark_admin"] and rec["remark_admin"] != "-" else ""
+
+                        card_html = f"""
+                        <div class='lm-card' style='border-left: 5px solid {bd_left};'>
+                            <div class='lm-card-top'>
+                                <div style='font-size:0.98rem; font-weight:800; color:#0F172A;'>
+                                    🎫 #{idx_card} — {e(rec['tiket'])} &nbsp;|&nbsp; <span style='color:#0A5BD3;'>{e(rec['site'])}</span>
+                                    <span style='font-size:0.78rem; font-weight:600; color:#566275; margin-left:8px;'>📸 {rec['total_photos']} Foto (TF:{len(rec['photos_tf'])} • PJB:{len(rec['photos_pjb'])} • Req:{len(rec['photos_req'])})</span>
+                                </div>
+                                <span class='lm-badge' style='background:{bg_badge}; color:{fg_badge}; border-color:{bd_left};'>{e(rec['status_closing'])}</span>
+                            </div>
+                            <div class='lm-meta'>
+                                <div><b>👤 PIC:</b> {e(rec['nama'])} (<b>{e(rec['role'])}</b>)<br><b>👥 Rekan Tim:</b> {e(rec['rekan_tim'])}</div>
+                                <div><b>📅 Tgl Req:</b> <code>{e(rec['ts_req'])}</code><br><b>✅ Tgl PJB:</b> <code>{e(rec['ts_pjb'])}</code> ({rec['lead_days']} hr)</div>
+                                <div><b>🛠️ Keperluan:</b> {e(rec['keperluan'])} — {e(rec['kategori'])}<br><b>💰 Req / PJB:</b> Rp {rec['nom_req']:,.0f} / <b>Rp {rec['nom_pjb']:,.0f}</b></div>
+                                <div><b>🚗 Unit/Plat:</b> <b>{e(rec['plat'])}</b> ({e(rec['tipe_unit'])})<br><b>🛣️ KM/RH:</b> {ind_html} | ⛽ {format_id_number(rec['liter'])} L ({e(rec['eff_str'])})</div>
+                            </div>
+                            <div style='font-size:0.8rem; color:#475569; margin-bottom:8px;'><b>📝 Uraian:</b> {desc_short}</div>
+                            {gallery_html}
+                            {rem_html}
+                        </div>
+                        """
+                        st.markdown(card_html, unsafe_allow_html=True)
+
+                    if "Fokus 1 Tiket" in view_mode_aud:
+                        tiket_opt_map = {}
+                        for rec in filtered_aud:
+                            lbl_opt = f"{rec['status_closing'][:2]} {rec['tiket']} | {rec['nama']} ({rec['role']}) | Req: {rec['tgl_req']} → PJB: {rec['tgl_pjb']} | 📸 {rec['total_photos']} Foto"
+                            tiket_opt_map[lbl_opt] = rec
+                        picked_lbl = st.selectbox("🎫 Pilih Tiket untuk Inspeksi Full Foto:", list(tiket_opt_map.keys()), key="aud_pick_single_ticket")
+                        _render_ticket_audit_card(tiket_opt_map[picked_lbl], 1, photo_layout_mode)
+                    else:
+                        per_page = 6
+                        total_pages = max(1, (len(filtered_aud) + per_page - 1) // per_page)
+                        cp_a1, cp_a2 = st.columns([1, 3])
+                        with cp_a1:
+                            curr_pg = st.number_input(f"Halaman (1 – {total_pages}):", min_value=1, max_value=total_pages, value=1, step=1, key="aud_page_num")
+                        with cp_a2:
+                            st.info(f"Menampilkan tiket **{(curr_pg-1)*per_page + 1} – {min(curr_pg*per_page, len(filtered_aud))}** dari **{len(filtered_aud)}** tiket terfilter (6 tiket/halaman — foto tersusun rapi ke samping, klik foto untuk zoom Full HD).")
+                        start_idx = (curr_pg - 1) * per_page
+                        for offset, rec in enumerate(filtered_aud[start_idx : start_idx + per_page], start=start_idx + 1):
+                            _render_ticket_audit_card(rec, offset, photo_layout_mode)
+                else:
+                    st.info("Tidak ada tiket yang cocok dengan filter di atas.")
+
+        # ==================================================================
+        # TAB 2: HISTORIKAL KM/RH MOBIL, MOTOR, GENSET & TIM SETIAP TIKET
+        # ==================================================================
+        with t_hist_unit:
+            st.markdown("### 🛣️ Historikal KM & RH (Mobil, Motor, Genset) & Tim Setiap Tiket")
+            st.info(
+                "💡 Menampilkan rekap historikal urutan **KM Mobil, KM Motor, dan RH Genset** per Nomor Plat/ID Unit "
+                "sekaligus **riwayat per Tim pada setiap tiket** (termasuk deteksi urutan Lurus/Mundur/Lonjakan)."
+            )
+
+            summary_units_lv, history_by_unit_lv = build_unit_full_history(req_r, pjb_r, app_r=app_r, spreadsheet_id=target_ss_live)
+            veh_ticket_recs = [r for r in audit_records if r["tipe_unit"] in ["Mobil", "Motor", "Genset"]]
+
+            ch1, ch2, ch3, ch4 = st.columns(4)
+            with ch1:
+                flt_tp_h = st.selectbox("🚗 Tipe Unit:", ["Semua Unit", "Mobil", "Motor", "Genset"], key="lv_h_tipe")
+            with ch2:
+                all_plats_h = sorted(list(set([r["plat"] for r in veh_ticket_recs if r["plat"] and r["plat"] != "-"])))
+                flt_plat_h = st.selectbox("🔖 Nomor Plat / ID Genset:", ["Semua Plat/Unit"] + all_plats_h, key="lv_h_plat")
+            with ch3:
+                all_pics_h = sorted(list(set([r["nama"] for r in veh_ticket_recs if r["nama"] and r["nama"] != "-"])))
+                flt_pic_h = st.selectbox("👤 Nama Tim / PIC:", ["Semua Tim"] + all_pics_h, key="lv_h_pic")
+            with ch4:
+                all_roles_h = sorted(list(set([r["role"] for r in veh_ticket_recs if r["role"] and r["role"] != "-"])))
+                flt_role_h = st.selectbox("💼 Role:", ["Semua Role"] + all_roles_h, key="lv_h_role")
+
+            st.markdown("##### 📊 A. Rekapitulasi Posisi KM / RH Terakhir per Unit (Mobil, Motor & Genset)")
+            if summary_units_lv:
+                df_su_lv = pd.DataFrame(summary_units_lv)
+                if flt_tp_h != "Semua Unit":
+                    df_su_lv = df_su_lv[df_su_lv["Tipe"] == flt_tp_h]
+                if flt_plat_h != "Semua Plat/Unit":
+                    df_su_lv = df_su_lv[df_su_lv["Nopol / ID Unit"] == flt_plat_h]
+                if flt_pic_h != "Semua Tim":
+                    df_su_lv = df_su_lv[df_su_lv["PIC Terakhir"].str.upper() == flt_pic_h]
+
+                mh1, mh2, mh3, mh4 = st.columns(4)
+                mh1.metric("🚙 Unit Mobil", f"{len(df_su_lv[df_su_lv['Tipe']=='Mobil'])}")
+                mh2.metric("🏍️ Unit Motor", f"{len(df_su_lv[df_su_lv['Tipe']=='Motor'])}")
+                mh3.metric("⚡ Unit Genset", f"{len(df_su_lv[df_su_lv['Tipe']=='Genset'])}")
+                mh4.metric("🔴 Ada Anomali Urutan", f"{len(df_su_lv[df_su_lv['Anomali']>0])}")
+
+                if not df_su_lv.empty:
+                    df_su_show = df_su_lv.drop(columns=["unit_key", "Anomali"], errors="ignore").copy()
+                    df_su_show["KM/RH Terakhir"] = df_su_show.apply(lambda r: f"{format_id_number(r['KM/RH Terakhir'])} {r['Satuan']}", axis=1)
+                    df_su_show["Total Akumulasi Trip/Run"] = df_su_show.apply(lambda r: f"{format_id_number(r['Total Akumulasi Trip/Run'])} {r['Satuan']}", axis=1)
+                    df_su_show["Total Liter"] = df_su_show["Total Liter"].apply(lambda x: f"{format_id_number(x)} L")
+                    df_su_show["Total Dana PJB"] = df_su_show["Total Dana PJB"].apply(lambda x: f"Rp {x:,.0f}")
+                    st.dataframe(df_su_show.drop(columns=["Satuan"], errors="ignore"), hide_index=True, use_container_width=True)
+                else:
+                    st.info("Tidak ada unit yang cocok dengan filter.")
+            else:
+                st.info("Belum ada data unit Mobil/Motor/Genset.")
+
+            st.markdown("##### 📋 B. Historikal KM / RH & Tim Setiap Tiket (Mobil, Motor & Genset)")
+            veh_flt = []
+            for r in veh_ticket_recs:
+                if flt_tp_h != "Semua Unit" and r["tipe_unit"] != flt_tp_h:
+                    continue
+                if flt_plat_h != "Semua Plat/Unit" and r["plat"] != flt_plat_h:
+                    continue
+                if flt_pic_h != "Semua Tim" and r["nama"] != flt_pic_h and flt_pic_h not in str(r["rekan_tim"]).upper():
+                    continue
+                if flt_role_h != "Semua Role" and r["role"] != flt_role_h:
+                    continue
+                veh_flt.append(r)
+
+            if veh_flt:
+                rows_vt = []
+                for r in veh_flt:
+                    rows_vt.append({
+                        "Tgl Req": r["tgl_req"],
+                        "Tgl PJB": r["tgl_pjb"],
+                        "No Tiket": r["tiket"],
+                        "Tipe": r["tipe_unit"],
+                        "Plat / ID Unit": r["plat"],
+                        "Nama PIC": r["nama"],
+                        "Rekan Tim": r["rekan_tim"],
+                        "Role": r["role"],
+                        "Site ID": r["site"],
+                        "KM/RH Awal": format_id_number(r["km_awal"]),
+                        "KM/RH Akhir": format_id_number(r["km_akhir"]) if r["has_pjb"] else "-",
+                        "Jarak/Run": f"+{format_id_number(r['trip_val'])} {r['satuan_ind']}" if r["has_pjb"] else "-",
+                        "BBM (L)": format_id_number(r["liter"]) if r["liter"] > 0 else "-",
+                        "Efisiensi": r["eff_str"],
+                        "Nominal PJB": f"Rp {r['nom_pjb']:,.0f}" if r["has_pjb"] else "-",
+                        "Status Closing": r["status_closing"]
+                    })
+                df_vt = pd.DataFrame(rows_vt)
+                st.dataframe(df_vt, hide_index=True, use_container_width=True)
+                st.download_button(
+                    "📥 Export Historikal KM/RH Setiap Tiket & Tim (CSV)",
+                    data=df_vt.to_csv(index=False).encode("utf-8"),
+                    file_name=f"Historikal_KMRH_Tim_Tiket_{nop_live}_{get_now_wib().strftime('%d%m%Y')}.csv",
+                    mime="text/csv"
+                )
+
+                if flt_plat_h != "Semua Plat/Unit":
+                    matched_u = [u for u in summary_units_lv if u["Nopol / ID Unit"] == flt_plat_h and (flt_tp_h == "Semua Unit" or u["Tipe"] == flt_tp_h)]
+                    for mu in matched_u:
+                        h_list = history_by_unit_lv.get(mu["unit_key"], [])
+                        if h_list:
+                            df_hu = pd.DataFrame(h_list)
+                            col_ang = f"Angka {mu['Satuan']}"
+                            df_c_u = df_hu[(~df_hu["Status Urutan"].str.contains("REJECTED")) & (df_hu[col_ang] > 0)].copy()
+                            if len(df_c_u) >= 2:
+                                df_c_u["Urutan"] = [f"{i+1}. {t}" for i, t in enumerate(df_c_u["Tanggal"])]
+                                st.markdown(f"##### 📈 Grafik Urutan {mu['Satuan']} — {mu['Nopol / ID Unit']} ({mu['Tipe']})")
+                                st.line_chart(df_c_u.set_index("Urutan")[col_ang], use_container_width=True)
+            else:
+                st.info("Tidak ada histori tiket kendaraan/genset untuk filter yang dipilih.")
         
         with t1:
             total_um = sum([clean_nominal(r[3]) for r in um_r[1:] if len(r)>3]) if len(um_r)>1 else 0

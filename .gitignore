@@ -1,0 +1,11 @@
+# Rahasia - JANGAN PERNAH masuk GitHub
+.env
+*.env
+RAHASIA*
+credentials.json
+.streamlit/secrets.toml
+# Sampah Python
+__pycache__/
+*.pyc
+venv/
+.venv/

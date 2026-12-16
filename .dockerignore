@@ -1,0 +1,11 @@
+.git
+.github
+__pycache__
+*.pyc
+tools
+*.md
+.env
+.env.*
+RAHASIA*
+credentials.json
+.streamlit/secrets.toml

@@ -1,10 +1,12 @@
-streamlit>=1.39.0
-pandas>=2.1.0
-gspread>=6.0.0
-google-auth>=2.29.0
-cloudinary>=1.40.0
-requests>=2.31.0
-Pillow>=10.3.0
-numpy>=1.26.0
-openpyxl>=3.1.2
-pytesseract>=0.3.10
+# Versi dikunci = versi yang sudah diuji. Jangan ganti sembarangan.
+streamlit==1.68.0
+pandas==2.3.3
+numpy==2.5.5
+openpyxl==3.1.5
+gspread==6.2.1
+google-auth==2.63.5
+cloudinary==1.48.0
+requests==2.34.2
+Pillow==11.3.0
+# OCR nota eceran (dipakai; program tesseract dipasang di Dockerfile)
+pytesseract==0.3.13
